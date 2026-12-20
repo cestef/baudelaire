@@ -37,7 +37,7 @@ impl Static {
     /// A copy into `dist`, which is created when it is not there yet.
     pub fn new(config: &Config, theme: Option<&Theme>) -> Result<Self> {
         Ok(Self {
-            sources: Layers::new(theme.and_then(Theme::statics), &config.paths.r#static),
+            sources: Layers::new(theme.map(Theme::statics), &config.paths.r#static),
             dist: Root::create(&config.paths.dist)?,
             assets: (
                 PathBuf::from(config.asset_name()),

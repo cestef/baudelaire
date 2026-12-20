@@ -7,10 +7,11 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use typst::diag::{FileError, FileResult};
-use typst::ecow::EcoString;
+use typst::ecow::{EcoString, eco_format};
 use typst::foundations::Bytes;
 use typst::syntax::{FileId, VirtualPath, VirtualRoot, package::PackageSpec};
 use typst_kit::files::{FileLoader, FsRoot, SystemFiles};
@@ -27,6 +28,8 @@ use super::allowed::Allowed;
 use super::generated::Table;
 use crate::codegen::{Let, Value};
 use crate::config::dispatch::Keys;
+use crate::error::FsError;
+use crate::fs::Root;
 use crate::graph::Hash;
 
 /// The package namespace the modules were served under before they were files,
@@ -294,12 +297,12 @@ impl Prefix<'_> {
     }
 }
 
-/// A package theme's root, served under a project path, a specifier being
-/// unable to name a file inside a package.
+/// A theme's root, served under a project path, a specifier being unable to
+/// name a file inside a package.
 struct Mount {
     /// The virtual path the theme answers under, as a file id spells it.
     prefix: String,
-    root: FsRoot,
+    root: Arc<Root>,
 }
 
 impl Mount {
@@ -385,15 +388,12 @@ impl Files {
         allowed: Allowed,
         project: FsRoot,
         packages: SystemPackages,
-        theme: Option<(String, PathBuf)>,
+        theme: Option<(String, Arc<Root>)>,
         sources: &[(String, PathBuf)],
     ) -> Self {
         Self {
             modules: Modules::new(cx, root),
-            theme: theme.map(|(prefix, root)| Mount {
-                prefix,
-                root: FsRoot::new(root),
-            }),
+            theme: theme.map(|(prefix, root)| Mount { prefix, root }),
             sources: Sources::new(sources, root),
             allowed,
             system: SystemFiles::new(project, packages),
@@ -402,9 +402,9 @@ impl Files {
 
     /// The mounted theme's own path for `id`, when one is mounted and `id` is
     /// under it.
-    fn mounted(&self, id: FileId) -> Option<(&FsRoot, VirtualPath)> {
+    fn mounted(&self, id: FileId) -> Option<(&Root, VirtualPath)> {
         let mount = self.theme.as_ref()?;
-        Some((&mount.root, mount.within(id)?))
+        Some((&*mount.root, mount.within(id)?))
     }
 
     /// The filesystem path of `id`.
@@ -426,7 +426,7 @@ impl Files {
             return Err(Modules::moved(spec));
         }
         if let Some((root, vpath)) = self.mounted(id) {
-            return root.resolve(&vpath);
+            return Ok(root.display(vpath.get_without_slash()));
         }
         if let Some(path) = self.sources.file(id) {
             return Ok(path.to_path_buf());
@@ -461,7 +461,7 @@ impl FileLoader for Files {
             return Err(Modules::moved(spec));
         }
         if let Some((root, vpath)) = self.mounted(id) {
-            return Sealed(root).load(&vpath);
+            return Self::read(root, &vpath);
         }
         if let Some(path) = self.sources.file(id) {
             return std::fs::read(path)
@@ -469,7 +469,10 @@ impl FileLoader for Files {
                 .map_err(|why| FileError::from_io(why, path));
         }
         match id.root() {
-            VirtualRoot::Package(_) => Sealed(&self.system.root(id)?).load(id.vpath()),
+            VirtualRoot::Package(_) => {
+                let opened = Root::open(self.system.root(id)?.path()).map_err(Self::failed)?;
+                Self::read(&opened, id.vpath())
+            }
             VirtualRoot::Project => {
                 self.allowed.admit(id)?;
                 self.system.load(id)
@@ -478,26 +481,28 @@ impl FileLoader for Files {
     }
 }
 
-/// A package's root, whose files must really sit inside it: typst refuses a
-/// `..` but follows a symlink, and a package unpacks its symlinks as written.
-///
-/// The project root is not sealed, since a link out of it is one its own author
-/// committed.
-struct Sealed<'a>(&'a FsRoot);
+impl Files {
+    /// The file at `vpath` under `root`, which a link cannot leave: typst
+    /// refuses a `..` but follows a symlink, and a package unpacks its
+    /// symlinks as written.
+    ///
+    /// The project root is not read this way, since a link out of it is one
+    /// its own author committed.
+    fn read(root: &Root, vpath: &VirtualPath) -> FileResult<Bytes> {
+        root.read(vpath.get_without_slash())
+            .map(Bytes::new)
+            .map_err(Self::failed)
+    }
 
-impl Sealed<'_> {
-    fn load(&self, vpath: &VirtualPath) -> FileResult<Bytes> {
-        let path = self.0.resolve(vpath)?;
-        let real = std::fs::canonicalize(&path).map_err(|why| FileError::from_io(why, &path))?;
-        let root = std::fs::canonicalize(self.0.path())
-            .map_err(|why| FileError::from_io(why, self.0.path()))?;
-        if !real.starts_with(&root) {
-            return Err(FileError::Other(Some(EcoString::from(format!(
-                "{} is a link leading out of its package",
+    fn failed(why: FsError) -> FileError {
+        let path = why.path().to_path_buf();
+        if why.escaped() {
+            return FileError::Other(Some(eco_format!(
+                "{} is a link leading out of its directory",
                 path.display()
-            )))));
+            )));
         }
-        self.0.load(vpath)
+        FileError::from_io(why.into_source(), &path)
     }
 }
 
@@ -516,21 +521,19 @@ mod tests {
         std::fs::write(package.join("lib.typ"), "ok").expect("write");
         std::os::unix::fs::symlink(tmp.path().join("secret.txt"), package.join("leak.txt"))
             .expect("symlink");
-        std::os::unix::fs::symlink(package.join("lib.typ"), package.join("alias.typ"))
-            .expect("symlink");
-        let root = FsRoot::new(package);
+        std::os::unix::fs::symlink("lib.typ", package.join("alias.typ")).expect("symlink");
+        let root = Root::open(package).expect("open");
         let vpath = |path: &str| VirtualPath::new(path).expect("a valid vpath");
 
-        assert!(Sealed(&root).load(&vpath("leak.txt")).is_err());
+        assert!(Files::read(&root, &vpath("leak.txt")).is_err());
         assert_eq!(
-            Sealed(&root)
-                .load(&vpath("lib.typ"))
+            Files::read(&root, &vpath("lib.typ"))
                 .expect("inside")
                 .as_slice(),
             b"ok"
         );
         assert!(
-            Sealed(&root).load(&vpath("alias.typ")).is_ok(),
+            Files::read(&root, &vpath("alias.typ")).is_ok(),
             "a link inside is kept"
         );
     }
@@ -567,9 +570,10 @@ mod tests {
 
     #[test]
     fn a_mount_claims_only_what_is_under_it() {
+        let tmp = tempfile::tempdir().expect("tempdir");
         let mount = Mount {
             prefix: ".baudelaire/theme".to_owned(),
-            root: FsRoot::new(PathBuf::from("/packages/plume")),
+            root: Arc::new(Root::open(tmp.path()).expect("open")),
         };
         let id = |path: &str| {
             FileId::new(RootedPath::new(

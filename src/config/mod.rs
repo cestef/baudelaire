@@ -348,10 +348,10 @@ impl Config {
         let Some(resolved) = crate::theme::Theme::of(self)? else {
             return Ok(None);
         };
-        let Some(defaults) = resolved.config() else {
+        let Some((at, text)) = resolved.config()? else {
             return Ok(None);
         };
-        Self::floor(&defaults, self.root.clone()).map(Some)
+        Self::floor(&at, &text, self.root.clone()).map(Some)
     }
 
     /// A theme's `theme.kdl`, read as the floor the site's own config stands on.
@@ -361,10 +361,9 @@ impl Config {
     /// a theme is fetched at build time and those sections decide what the
     /// machine runs, what the browser trusts in the site's name, or what a
     /// build fails on. Refused rather than dropped, so a theme author finds out.
-    fn floor(at: &Path, root: PathBuf) -> Result<Self> {
+    fn floor(at: &Path, text: &str, root: PathBuf) -> Result<Self> {
         let _themed = value::Themed::begin();
-        let text = crate::fs::read_to_string(at)?;
-        let doc: KdlDocument = text.parse().map_err(|e| ConfigError::parse(&text, e))?;
+        let doc: KdlDocument = text.parse().map_err(|e| ConfigError::parse(text, e))?;
         if let Some(section) = doc
             .nodes()
             .iter()
@@ -375,10 +374,10 @@ impl Config {
         }
         let mut config = Self {
             root,
-            source: text.clone(),
+            source: text.to_owned(),
             ..Self::default()
         };
-        config.apply(doc.nodes(), &text)?;
+        config.apply(doc.nodes(), text)?;
         if let Some(section) = config.usurped() {
             return Err(ThemeError::governs(at.display(), section).into());
         }

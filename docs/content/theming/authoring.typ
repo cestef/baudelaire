@@ -61,7 +61,7 @@ A path `theme.kdl` names, such as `assets { tailwind { scan } }` or `tsconfig`, 
 
 A template reads only what the site lists: `read("/secrets.txt")` from a theme fails the build unless the site's own `paths { include }` names it, and the theme cannot set that key. See #link("../configure/overview.typ")[what a build may read].
 
-Links are followed only while they stay inside the theme. A `static/`, `assets/` or `theme.kdl` that links out of it is read as absent, and a file in a package theme (or any Typst package) that links out of its package fails to load.
+Links are followed only while they stay inside the theme. A `static/`, `assets/` or `theme.kdl` that links out of it is read as absent, and a file in a theme, whether a directory or a package (or in any Typst package), that links out of it fails to load.
 
 Turning the two rule files on stays yours: what goes in `_headers` is then computed from the site's own `headers { cache }` and `csp` blocks, and a literal `redirect` is still held to the collision check every redirect is.
 

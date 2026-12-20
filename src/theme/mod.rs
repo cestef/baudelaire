@@ -10,7 +10,9 @@
 //! Everything a theme provides is a default: the project's file at the same
 //! relative path wins, and its config wins key by key.
 
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[cfg(feature = "themes")]
 mod archive;
@@ -24,6 +26,7 @@ mod install;
 mod local;
 #[cfg(feature = "themes")]
 mod package;
+mod part;
 #[cfg(feature = "themes")]
 mod source;
 
@@ -39,13 +42,16 @@ use typst_kit::packages::SystemPackages;
 
 use crate::config::Config;
 use crate::error::{Result, ThemeError};
-use crate::fs::Contained;
+use crate::fs::{Contained, Root};
 use crate::world::Registry;
 
-/// A resolved theme: where its files are, and how Typst names them.
+pub use part::Part;
+
+/// A resolved theme: its files, reached only through the directory it was
+/// opened at, and how Typst names them.
 #[derive(Debug, Clone)]
 pub struct Theme {
-    root: PathBuf,
+    root: Arc<Root>,
     import: Import,
 }
 
@@ -95,11 +101,11 @@ impl Theme {
             .parse()
             .map_err(|why: typst::ecow::EcoString| ThemeError::spec(spec, why))?;
         let packages = SystemPackages::from(Registry(registry));
-        let root = packages
+        let obtained = packages
             .obtain(&parsed)
             .map_err(|why| ThemeError::unavailable(spec, why))?;
         Ok(Self {
-            root: root.path().to_path_buf(),
+            root: Arc::new(Root::open(obtained.path())?),
             import: Import::Mounted,
         })
     }
@@ -109,32 +115,37 @@ impl Theme {
     /// Inside, because a Typst import cannot reach outside the project root.
     fn directory(path: &str, project: &Path) -> Result<Self> {
         let rel = Contained::new(path).ok_or_else(|| ThemeError::outside(path))?;
-        let root = rel.under(project);
-        if !root.is_dir() {
-            return Err(ThemeError::missing(path).into());
-        }
+        let root = match Root::open(rel.under(project)) {
+            Ok(root) => root,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Err(ThemeError::missing(path).into());
+            }
+            Err(error) => return Err(error.into()),
+        };
         Ok(Self {
-            root,
+            root: Arc::new(root),
             import: Import::Project(format!("/{}", rel.path().display())),
         })
     }
 
-    pub fn root(&self) -> &Path {
+    pub fn root(&self) -> &Root {
         &self.root
     }
 
-    /// The project path a package theme's root is served under, and the
-    /// directory it is served from: `None` for a directory theme, whose files
-    /// are already in the project.
+    /// The project path the theme's root is served under, and the root it is
+    /// served from, so Typst reads a directory theme and a package alike
+    /// through a handle that cannot leave it.
     ///
     /// A Typst import string cannot name a file inside a package, since
-    /// everything after the `:` is read as a version, so the package's root is
+    /// everything after the `:` is read as a version, so a package's root is
     /// mounted under the project instead.
-    pub fn mount(&self) -> Option<(String, &Path)> {
-        match self.import {
-            Import::Project(_) => None,
-            Import::Mounted => Some((Self::mounted(), &self.root)),
-        }
+    pub fn mount(&self) -> (String, Arc<Root>) {
+        (self.vpath(), Arc::clone(&self.root))
     }
 
     /// The directory the theme's files are read from, as a file id spells a
@@ -152,38 +163,30 @@ impl Theme {
         format!("{}/{}", Config::SCRATCH, Self::MOUNT)
     }
 
-    /// The theme's asset directory, whether or not it exists.
-    pub fn assets(&self) -> Option<PathBuf> {
-        self.part(Self::ASSETS)
+    /// The theme's asset directory.
+    pub fn assets(&self) -> Part {
+        Part::new(Arc::clone(&self.root), Self::ASSETS)
     }
 
-    /// The theme's static-passthrough directory, whether or not it exists.
-    pub fn statics(&self) -> Option<PathBuf> {
-        self.part(Self::STATIC)
+    /// The theme's static-passthrough directory.
+    pub fn statics(&self) -> Part {
+        Part::new(Arc::clone(&self.root), Self::STATIC)
     }
 
-    /// The theme's `theme.kdl`, if it ships one.
-    pub fn config(&self) -> Option<PathBuf> {
-        self.part(Self::CONFIG).filter(|path| path.is_file())
-    }
-
-    /// `name` under the theme's root, or `None` when it is a link leading out
-    /// of the theme: a package unpacks its symlinks as written, so its
-    /// `static/` could otherwise publish any directory of the machine.
-    fn part(&self, name: &str) -> Option<PathBuf> {
-        let path = self.root.join(name);
-        match (
-            std::fs::canonicalize(&path),
-            std::fs::canonicalize(&self.root),
-        ) {
-            (Ok(real), Ok(root)) if !real.starts_with(&root) => None,
-            _ => Some(path),
+    /// The theme's `theme.kdl` as its display path and text, or `None` when it
+    /// ships none or the file is a link leading out of the theme: a package
+    /// unpacks its symlinks as written.
+    pub fn config(&self) -> Result<Option<(PathBuf, String)>> {
+        match self.root.read_to_string(Self::CONFIG) {
+            Ok(text) => Ok(Some((self.root.display(Self::CONFIG), text))),
+            Err(error) if error.escaped() || error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
         }
     }
 
     /// Whether the theme carries `templates/<file>`.
     pub fn has_template(&self, file: &str) -> bool {
-        self.root.join(Self::TEMPLATES).join(file).is_file()
+        self.root.is_file(Path::new(Self::TEMPLATES).join(file))
     }
 
     /// The Typst import root a layout import of this theme is written against.
@@ -222,7 +225,7 @@ mod tests {
         let tmp = project();
         let theme = Theme::resolve("themes/plume", tmp.path(), None).expect("theme");
         assert_eq!(theme.templates(), "/themes/plume/templates");
-        assert_eq!(theme.root(), tmp.path().join("themes/plume"));
+        assert_eq!(theme.root().path(), tmp.path().join("themes/plume"));
     }
 
     /// An empty name is refused with them: it resolves the theme to the project

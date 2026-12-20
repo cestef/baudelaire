@@ -141,9 +141,7 @@ impl Project {
                 allowed::Allowed::new(config, &project_root, theme)?,
                 FsRoot::new(project_root.clone()),
                 SystemPackages::from(Registry(config.typst.registry.as_deref())),
-                theme
-                    .and_then(crate::theme::Theme::mount)
-                    .map(|(prefix, root)| (prefix, root.to_path_buf())),
+                theme.map(crate::theme::Theme::mount),
                 &config.paths.sources,
             )))),
             root: project_root,

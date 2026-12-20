@@ -124,6 +124,12 @@ impl FsError {
         &self.path
     }
 
+    /// The OS error underneath, for a caller that maps it into another error
+    /// type by its kind.
+    pub fn into_source(self) -> io::Error {
+        self.source
+    }
+
     pub const fn escaped(&self) -> bool {
         matches!(self.op, Op::Escape)
     }

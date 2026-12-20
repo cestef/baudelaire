@@ -567,6 +567,101 @@ fn a_template_reads_only_the_files_the_site_lists() {
     assert!(listed.output("index.html").contains("not for the page"));
 }
 
+/// A link inside a directory theme that leaves it is refused when typst opens
+/// it, the same as one inside a package; a link that stays inside is followed.
+#[test]
+#[cfg(unix)]
+fn a_directory_theme_link_leading_out_of_it_is_refused() {
+    let site = site();
+    let outside = tempfile::tempdir().expect("tempdir");
+    std::fs::write(outside.path().join("leak.typ"), "#let leaked = [SECRET]\n").expect("write");
+    site.write("themes/plume/parts.typ", "#let shell(body) = body\n");
+    std::os::unix::fs::symlink(
+        outside.path().join("leak.typ"),
+        site.path("themes/plume/templates/leak.typ"),
+    )
+    .expect("link");
+    std::os::unix::fs::symlink(
+        "../parts.typ",
+        site.path("themes/plume/templates/alias.typ"),
+    )
+    .expect("link");
+    site.write(
+        "content/index.typ",
+        "#let frontmatter = (title: \"Home\", template: \"page.typ\",)\nHello.\n",
+    );
+
+    site.write(
+        "themes/plume/templates/page.typ",
+        "#import \"alias.typ\": shell\n#let page(data, body) = shell(body)\n",
+    );
+    site.stats();
+
+    site.write(
+        "themes/plume/templates/page.typ",
+        "#import \"leak.typ\": leaked\n#let page(data, body) = leaked\n",
+    );
+    let message = format!("{:?}", site.build_error());
+    assert!(message.contains("leak.typ"), "{message}");
+    assert!(message.contains("leading out"), "{message}");
+}
+
+/// A package theme's link out of the package fails the same way, through a
+/// root opened at the package.
+#[test]
+#[cfg(unix)]
+fn a_package_theme_link_leading_out_of_it_is_refused() {
+    let site = Site::with(
+        r#"
+        site "T"
+        url "https://example.net"
+        theme "@local/plume:0.1.0"
+        paths { content "content"; dist "public" }
+        "#,
+    );
+    let home = site.path("home");
+    let package = home.join(".local/share/typst/packages/local/plume/0.1.0");
+    std::fs::create_dir_all(package.join("templates")).expect("mkdir");
+    std::fs::write(
+        package.join("typst.toml"),
+        "[package]\nname = \"plume\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n",
+    )
+    .expect("write");
+    std::fs::write(package.join("lib.typ"), "#let marker = 1\n").expect("write");
+    let outside = tempfile::tempdir().expect("tempdir");
+    std::fs::write(outside.path().join("leak.typ"), "#let leaked = [SECRET]\n").expect("write");
+    std::os::unix::fs::symlink(
+        outside.path().join("leak.typ"),
+        package.join("templates/leak.typ"),
+    )
+    .expect("link");
+    std::fs::write(
+        package.join("templates/page.typ"),
+        "#import \"leak.typ\": leaked\n#let page(data, body) = leaked\n",
+    )
+    .expect("write");
+    site.write(
+        "content/index.typ",
+        "#let frontmatter = (title: \"Home\", template: \"page.typ\",)\nHello.\n",
+    );
+
+    let out = site.run_with(
+        &["build"],
+        &[
+            ("HOME", &home.display().to_string()),
+            (
+                "XDG_DATA_HOME",
+                &home.join(".local/share").display().to_string(),
+            ),
+        ],
+    );
+
+    assert!(!out.status.success(), "the link out was followed");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("leak.typ"), "{stderr}");
+    assert!(!site.exists("public/index.html"));
+}
+
 /// A marker written by hand reaches nothing a `read()` could not.
 #[test]
 fn a_hand_written_image_marker_cannot_name_an_unlisted_file() {
