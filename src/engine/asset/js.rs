@@ -189,6 +189,10 @@ impl Js {
                 |path| AssetError::outside(path.display()),
             )
         })?;
+        let mapped = output.assets.iter().find_map(|asset| match asset {
+            Output::Chunk(chunk) if chunk.is_entry => chunk.sourcemap_filename.clone(),
+            _ => None,
+        });
         let mut code = None;
         let mut map = None;
         for asset in &output.assets {
@@ -200,7 +204,8 @@ impl Js {
                     }
                 }
                 Output::Asset(asset)
-                    if self.sourcemap.wanted() && asset.filename.ends_with(".map") =>
+                    if self.sourcemap.wanted()
+                        && mapped.as_deref() == Some(asset.filename.as_str()) =>
                 {
                     map.get_or_insert_with(|| match asset.source.clone() {
                         StrOrBytes::Str(text) => text.into_bytes(),
