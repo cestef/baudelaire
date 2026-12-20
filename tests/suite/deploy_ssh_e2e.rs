@@ -48,6 +48,9 @@ use russh_sftp::protocol::{Handle, Status, StatusCode};
 const REMOTE: &str = "/upload";
 /// The password the in-process server accepts (matched by the client's secret).
 const PASSWORD: &str = "hunter2";
+/// A stored body standing for a dangling symlink: `stat` follows the link and
+/// finds nothing, `remove` unlinks it, and a rename onto it is refused.
+const DANGLING: &[u8] = b"-> nowhere";
 
 fn ssh_config(site: &Site, port: u16) -> Config {
     let mut config = Config::default();
@@ -300,7 +303,7 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     /// Answers for a file the store holds, or a directory some stored path sits
-    /// under, and `NoSuchFile` for anything else.
+    /// under, and `NoSuchFile` for anything else, a [`DANGLING`] link included.
     async fn stat(
         &mut self,
         id: u32,
@@ -309,7 +312,8 @@ impl russh_sftp::server::Handler for Sftp {
         let rel = Self::rel(&path);
         let store = self.store.lock().unwrap();
         let below = format!("{rel}/");
-        let present = store.contains_key(&rel) || store.keys().any(|key| key.starts_with(&below));
+        let present = store.get(&rel).is_some_and(|body| body != DANGLING)
+            || store.keys().any(|key| key.starts_with(&below));
         present
             .then(|| russh_sftp::protocol::Attrs {
                 id,
@@ -318,9 +322,14 @@ impl russh_sftp::server::Handler for Sftp {
             .ok_or(StatusCode::NoSuchFile)
     }
 
+    /// SSH_FXP_REMOVE as servers answer it: `NoSuchFile` when nothing is there.
     async fn remove(&mut self, id: u32, filename: String) -> Result<Status, StatusCode> {
-        self.store.lock().unwrap().remove(&Self::rel(&filename));
-        Ok(Self::ok(id))
+        self.store
+            .lock()
+            .unwrap()
+            .remove(&Self::rel(&filename))
+            .map(|_| Self::ok(id))
+            .ok_or(StatusCode::NoSuchFile)
     }
 
     /// SSH_FXP_RENAME as the protocol states it: the new path must not exist.
@@ -379,6 +388,34 @@ fn ssh_deploy_uploads_new_files_and_deletes_orphans() {
     assert!(
         !store.contains_key("orphan.html"),
         "orphan should be deleted"
+    );
+}
+
+/// A dangling link where a file is going: the lookup a rename-over needs would
+/// read it as absent, so the upload unlinks whatever is there instead.
+#[test]
+fn ssh_deploy_replaces_a_dangling_link() {
+    let site = Site::new();
+    dist(&site);
+
+    let store: SftpStore = Arc::new(Mutex::new(BTreeMap::new()));
+    store
+        .lock()
+        .unwrap()
+        .insert("index.html".into(), DANGLING.to_vec());
+    let port = spawn_ssh(Arc::clone(&store), String::new());
+
+    let headless = Headless;
+    deploy::Deploy::run(
+        &ssh_config(&site, port),
+        &options(false, &headless),
+        &silent(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        store.lock().unwrap().get("index.html").map(Vec::as_slice),
+        Some(&b"<h1>home</h1>"[..])
     );
 }
 

@@ -150,18 +150,13 @@ impl Session {
     /// Written beside the target and moved onto it, because `create` truncates:
     /// a transfer that dies half way would otherwise leave the live file short
     /// and the host serving it. The rename is the plain SFTP one, which refuses
-    /// an existing target, so the target is unlinked first.
+    /// an existing target, so the target is unlinked first ([`Self::unlink`]).
     pub async fn upload(&self, rel: &str, body: &[u8]) -> Result<()> {
         let path = self.remote.path(rel);
         let staging = format!("{path}.{}.staging", std::process::id());
         self.mkdirs(&path).await?;
         self.write(&staging, body).await?;
-        if self.exists(&path).await? {
-            self.sftp
-                .remove_file(&path)
-                .await
-                .map_err(|e| DeployError::transfer(Step::Delete, e))?;
-        }
+        self.unlink(&path).await?;
         if let Err(cause) = self.sftp.rename(&staging, &path).await {
             let cause = DeployError::transfer(Step::Upload, cause);
             return Err(match self.sftp.remove_file(&staging).await {
@@ -194,6 +189,21 @@ impl Session {
             .await
             .map_err(|e| DeployError::transfer(Step::Upload, e))?;
         Ok(())
+    }
+
+    /// Unlink `path` whatever is there, a dangling link included, and nothing
+    /// when nothing is: one request, where a lookup first would be two and
+    /// would read a dangling link as absent.
+    async fn unlink(&self, path: &str) -> Result<()> {
+        match self.sftp.remove_file(path).await {
+            Ok(()) => Ok(()),
+            Err(russh_sftp::client::error::Error::Status(status))
+                if status.status_code == russh_sftp::protocol::StatusCode::NoSuchFile =>
+            {
+                Ok(())
+            }
+            Err(e) => Err(DeployError::transfer(Step::Delete, e).into()),
+        }
     }
 
     pub async fn remove(&self, rel: &str) -> Result<()> {

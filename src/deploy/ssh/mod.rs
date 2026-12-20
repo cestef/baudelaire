@@ -68,7 +68,7 @@ impl Ssh {
     /// Open one authenticated connection to the configured host. An empty
     /// `$USER` counts as absent: it would authenticate with no username at all.
     fn connect(&self, runtime: &Runtime, opts: &Options<'_>, ui: &Ui) -> Result<Session> {
-        let login = std::env::var("USER").ok().filter(|user| !user.is_empty());
+        let login = crate::env::Var("USER").filled()?;
         let user = self.user(login.as_deref())?;
         runtime.block_on(Session::connect(&self.config, &user, opts, ui))
     }
@@ -90,7 +90,8 @@ impl Backend<Dist> for Ssh {
             config: &self.config,
         };
         dist.reconcile(&sftp, self.config.delete, opts, ui)?;
-        sftp.close()
+        sftp.close(ui);
+        Ok(())
     }
 }
 
@@ -103,8 +104,16 @@ struct Sftp<'a> {
 }
 
 impl Sftp<'_> {
-    fn close(self) -> Result<()> {
-        self.runtime.block_on(self.session.close())
+    /// Tear the session down; a failure is warned about, since by now every
+    /// file is on the host.
+    fn close(self, ui: &Ui) {
+        let host = self.config.host.clone();
+        if let Err(cause) = self.runtime.block_on(self.session.close()) {
+            ui.warn(crate::error::warning::SessionUnclosed {
+                host,
+                cause: Box::new(cause),
+            });
+        }
     }
 }
 
