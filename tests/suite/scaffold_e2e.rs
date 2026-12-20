@@ -96,6 +96,33 @@ fn new_infers_frontmatter_from_the_collection() {
 }
 
 #[test]
+fn new_stamps_a_fresh_page_id_that_the_build_reads_back() {
+    let t = Site::new();
+    t.write("config.kdl", "site \"T\"\n");
+    assert!(t.run(&["new", "first"]).status.success());
+    assert!(t.run(&["new", "second"]).status.success());
+    let id = |name: &str| {
+        let body = t.read(name);
+        let line = body
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("id: \""))
+            .unwrap_or_else(|| panic!("no id in {body}"));
+        line.trim_end_matches("\",").to_owned()
+    };
+    let (first, second) = (id("content/first.typ"), id("content/second.typ"));
+    let shape = regex::Regex::new("^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$")
+        .expect("a valid pattern");
+    assert!(shape.is_match(&first), "{first}");
+    assert_ne!(first, second);
+    let built = t.run(&["build"]);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+}
+
+#[test]
 fn new_bundle_creates_index_in_a_directory() {
     let t = Site::new();
     t.write("config.kdl", "site \"T\"\n");

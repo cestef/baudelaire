@@ -10,9 +10,9 @@ use super::Scaffold;
 use crate::cli::NewArgs;
 use crate::codegen::Value;
 use crate::config::{Config, SortKey};
-use crate::content::{Collection, Frontmatter, Page, Slug};
-use crate::error::Result;
+use crate::content::{Collection, Frontmatter, Page, Slug, Uid};
 use crate::error::warning::{PermalinkTaken, Uninferred};
+use crate::error::{ContentError, Result};
 use crate::ui::{Paths, Ui};
 use crate::world::Project;
 
@@ -24,6 +24,8 @@ use crate::world::Project;
 pub(crate) struct Draft {
     /// The file to write; a bundle resolves to `<dir>/index.typ`.
     path: PathBuf,
+    /// The page's stable id, written first so it is the line a rename never touches.
+    id: Uid,
     title: String,
     /// The layout to bind, absent when the config resolves none.
     template: Option<String>,
@@ -99,6 +101,7 @@ impl Draft {
 
         Ok(Self {
             path,
+            id: Uid::generate().map_err(ContentError::from)?,
             title,
             template,
             date,
@@ -201,7 +204,10 @@ impl Draft {
     /// The scaffolded `.typ`: a computed `#let frontmatter = (..)` export plus a
     /// body stub. Values go through [`Value`] so strings are escaped.
     fn body(&self) -> String {
-        let mut fields: Vec<(&str, Value)> = vec![("title", Value::str(&self.title))];
+        let mut fields: Vec<(&str, Value)> = vec![
+            ("id", Value::str(self.id.to_string())),
+            ("title", Value::str(&self.title)),
+        ];
         if let Some(d) = self.date {
             fields.push((
                 "date",
