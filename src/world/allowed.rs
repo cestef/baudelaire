@@ -8,7 +8,7 @@ use typst::ecow::eco_format;
 use typst::syntax::FileId;
 use wax::{Glob, Program};
 
-use crate::config::{Config, Scratch, Slashed, SourceConfig};
+use crate::config::{Config, Scratch, Slashed};
 use crate::error::Result;
 use crate::fs::Walk;
 use crate::theme::Theme;
@@ -46,23 +46,21 @@ impl Allowed {
         roots.push(Config::scratch(Scratch::Site));
         roots.push(PathBuf::from(Sources::prefix()));
         roots.extend(theme.map(|theme| PathBuf::from(theme.vpath())));
-        for (_, registry) in &config.content.entities {
-            for source in &registry.sources {
-                let path = match source {
-                    SourceConfig::Pages(pages) => &pages.dir,
-                    SourceConfig::Data(data) => &data.path,
-                    SourceConfig::Inline(_) => continue,
-                };
-                roots.extend(Self::within(&root, &crate::fs::resolved(root.join(path))));
-            }
-        }
-        Ok(Self {
+        let mut allowed = Self {
             root,
             roots,
             trees,
             linked: RwLock::new(Vec::new()),
             globs: config.paths.globs()?,
-        })
+        };
+        if let Some(path) = config.themed.iter().find(|path| !allowed.listed(path)) {
+            return Err(crate::error::ThemeError::unread(path).into());
+        }
+        for path in config.sourced() {
+            let real = crate::fs::resolved(allowed.root.join(path));
+            allowed.roots.extend(Self::within(&allowed.root, &real));
+        }
+        Ok(allowed)
     }
 
     /// `path` as a project path, or `None` when it lies outside the project,

@@ -10,6 +10,7 @@ use crate::config::dispatch::Kind::Table;
 use crate::config::dispatch::{Block, Section};
 use crate::config::node::NodeExt;
 use crate::config::vocab::rule;
+use crate::config::{Config, SourceConfig};
 use crate::error::ConfigError;
 
 /// Directory layout, every entry relative to [`Config::root`](crate::config::Config::root).
@@ -189,5 +190,32 @@ impl Paths {
     /// The names declared, for the error that reports one that is not.
     pub fn declared(&self) -> Vec<&str> {
         self.sources.iter().map(|(name, _)| name.as_str()).collect()
+    }
+}
+
+impl Config {
+    /// Every path this config makes the build read beyond its `paths` trees:
+    /// entity sources, the Tailwind scan and config, and the pinned tsconfig.
+    pub(crate) fn reached(&self) -> Vec<PathBuf> {
+        let tailwind = &self.assets.tailwind;
+        self.sourced()
+            .chain(&tailwind.scan)
+            .chain(&tailwind.config)
+            .chain(&self.assets.tsconfig)
+            .cloned()
+            .collect()
+    }
+
+    /// The files and directories entity registries read their entities from.
+    pub(crate) fn sourced(&self) -> impl Iterator<Item = &PathBuf> {
+        self.content
+            .entities
+            .iter()
+            .flat_map(|(_, registry)| &registry.sources)
+            .filter_map(|source| match source {
+                SourceConfig::Pages(pages) => Some(&pages.dir),
+                SourceConfig::Data(data) => Some(&data.path),
+                SourceConfig::Inline(_) => None,
+            })
     }
 }

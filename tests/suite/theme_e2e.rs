@@ -210,6 +210,63 @@ fn a_theme_cannot_point_the_build_outside_the_project() {
     Config::load(&site.read("config.kdl"), &site.root, None).expect("a path under the project");
 }
 
+/// A path a theme names must be one the site already reads, or a theme could
+/// list `.env` as an entity roster and have every template able to read it.
+#[test]
+fn a_theme_names_only_paths_the_site_reads() {
+    for section in [
+        "content {\n  entities {\n    people {\n      sources {\n        data \".env\"\n      }\n    }\n  }\n}\n",
+        "assets {\n  tailwind {\n    config \".env\"\n  }\n}\n",
+        "assets {\n  tsconfig \".env\"\n}\n",
+    ] {
+        let site = site();
+        site.write(".env", "TOKEN=hunter2\n");
+        site.write("content/index.typ", "Hello.\n");
+        site.write("themes/plume/theme.kdl", section);
+
+        let out = site.run(&["build"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+
+        assert!(!out.status.success(), "{section}");
+        assert!(stderr.contains("theme::unread"), "{section}: {stderr}");
+        assert!(!stderr.contains("hunter2"), "{section}: {stderr}");
+    }
+
+    let site = site();
+    site.write("content/index.typ", "Hello.\n");
+    site.write(
+        "themes/plume/theme.kdl",
+        "assets {\n  tailwind {\n    scan \"content\" \"themes/plume/templates\"\n  }\n}\n",
+    );
+    let out = site.run(&["build"]);
+    assert!(
+        out.status.success(),
+        "what the site reads, a theme may name: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The same path is the site's own to name: only a theme is held to the list.
+#[test]
+fn a_site_names_any_path_it_likes() {
+    let site = site();
+    site.write("content/index.typ", "Hello.\n");
+    site.write("people.kdl", "zoe { name \"Zoe\" }\n");
+    site.write(
+        "config.kdl",
+        "site \"T\"\ntheme \"themes/plume\"\n\
+         paths { content \"content\"; dist \"public\"; assets \"assets\"; static \"static\" }\n\
+         content {\n  entities {\n    people {\n      sources {\n        data \"people.kdl\"\n      }\n    }\n  }\n}\n",
+    );
+
+    let out = site.run(&["build"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// A theme's `static/` or `theme.kdl` that is a link out of the theme is read
 /// as absent: a package unpacks its symlinks as written.
 #[test]

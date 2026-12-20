@@ -165,6 +165,15 @@ pub enum ThemeError {
     )]
     Linked { path: String },
 
+    #[error("a theme's config names {}, which this site does not read", Code(.path))]
+    #[diagnostic(
+        code(baudelaire::theme::unread),
+        help(
+            "a theme may name only what the site's own `paths` already reads; list it in `paths {{ include }}`, or set the key in your own `config.kdl`"
+        )
+    )]
+    Unread { path: String },
+
     /// A theme's `theme.kdl` naming a section that is not a theme's to name.
     ///
     /// Refused rather than ignored, so a theme author learns their block does
@@ -264,6 +273,12 @@ impl ThemeError {
             Self::linked(error.path().display()).into()
         } else {
             error.into()
+        }
+    }
+
+    pub fn unread(path: &std::path::Path) -> Self {
+        Self::Unread {
+            path: path.display().to_string(),
         }
     }
 

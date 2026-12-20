@@ -303,6 +303,10 @@ pub struct Config {
     /// The raw `config.kdl` text this config was parsed from: the retained
     /// profile nodes carry spans into this exact string.
     pub(crate) source: String,
+
+    /// The paths only the theme's config named that are still in effect, which
+    /// a build checks against what the site itself reads (`Allowed`).
+    pub(crate) themed: Vec<PathBuf>,
 }
 
 impl Config {
@@ -333,7 +337,15 @@ impl Config {
         let Some(floor) = config.beneath()? else {
             return Ok(config);
         };
-        Self::parse_over(floor, text).map(requested)
+        let ours = config.reached();
+        let theirs = floor.reached();
+        let mut merged = Self::parse_over(floor, text).map(requested)?;
+        merged.themed = merged
+            .reached()
+            .into_iter()
+            .filter(|path| theirs.contains(path) && !ours.contains(path))
+            .collect();
+        Ok(merged)
     }
 
     /// What this config holds, key by key: every dispatch table read back, so
@@ -1007,6 +1019,7 @@ impl std::hash::Hash for Config {
             profile,
             profiles: _,
             source: _,
+            themed: _,
         } = self;
         (
             site,
@@ -1073,6 +1086,7 @@ impl Default for Config {
             profile: None,
             profiles: Vec::default(),
             source: String::new(),
+            themed: Vec::new(),
         }
     }
 }
