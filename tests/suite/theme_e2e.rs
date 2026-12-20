@@ -275,6 +275,40 @@ fn a_link_a_theme_ships_admits_nothing() {
     assert!(!site.exists("public/index.html"));
 }
 
+/// A hand-written image marker is resolved like a `read()`: a theme's file
+/// that links out of the theme is refused, not copied into the output.
+#[test]
+#[cfg(unix)]
+fn a_marker_cannot_follow_a_link_out_of_the_theme() {
+    let site = site();
+    site.write("secret.png", "hunter2");
+    site.write(
+        "content/index.typ",
+        "#let frontmatter = (title: \"Home\", template: \"page.typ\",)\nHello.\n",
+    );
+    site.write(
+        "themes/plume/templates/page.typ",
+        "#let page(data, body) = html.elem(\"main\")[\
+         #html.elem(\"img\", attrs: (src: \"baudelaire:asset:themes/plume/assets/leak.png\")) #body]\n",
+    );
+    std::fs::create_dir_all(site.path("themes/plume/assets")).expect("mkdir");
+    std::os::unix::fs::symlink(
+        "../../../secret.png",
+        site.path("themes/plume/assets/leak.png"),
+    )
+    .expect("link");
+
+    let out = site.run(&["build"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+
+    assert!(!out.status.success(), "{stderr}");
+    let published = site.files("public/assets");
+    assert!(
+        !published.iter().any(|name| name.starts_with("leak")),
+        "{published:?}"
+    );
+}
+
 /// The same path is the site's own to name: only a theme is held to the list.
 #[test]
 fn a_site_names_any_path_it_likes() {

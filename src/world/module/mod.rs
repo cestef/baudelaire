@@ -412,7 +412,9 @@ impl Files {
     /// An in-memory module has none, and must short-circuit: the copy on disk
     /// is for an editor, and reading it would make a stale copy a dependency.
     /// An `@baudelaire/*` import short-circuits too, or the system loader would
-    /// try to download it from the package registry.
+    /// try to download it from the package registry. A mounted theme's file
+    /// resolves to its real path inside the theme, so a reader that opens the
+    /// path cannot be led out by a link the theme ships.
     pub(super) fn resolve(&self, id: FileId) -> FileResult<PathBuf> {
         if let Some(path) = self.modules.file(id) {
             return Ok(path.to_path_buf());
@@ -426,7 +428,10 @@ impl Files {
             return Err(Modules::moved(spec));
         }
         if let Some((root, vpath)) = self.mounted(id) {
-            return Ok(root.display(vpath.get_without_slash()));
+            let real = root
+                .canonicalize(vpath.get_without_slash())
+                .map_err(Self::failed)?;
+            return Ok(root.path().join(real));
         }
         if let Some(path) = self.sources.file(id) {
             return Ok(path.to_path_buf());
