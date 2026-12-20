@@ -2,27 +2,21 @@
 
 ## State
 
-Issue #10, capability-based fs access, is fully built. Design and decisions:
-`docs/design/capabilities.md`. Milestones 1 to 4 are done.
+0.0.22 scope is built.
 
-- M1: `fs::Root` (cap-std), `Op::Escape`, `fs::Beneath`; theme install/update/remove,
-  statics, layers, prune, publish swap, serve routes and deploy read through roots.
-- M2: typst reads only what `Allowed` admits (`paths { include }`); themes are mounts
-  served through their `Root`.
-- M3: the asset pipeline reads through `Confine`; no tsconfig unless pinned.
-- M4: no `std::fs` outside `src/fs*` (`clippy.toml`, denied in `src/lib.rs`, one
-  `#[expect]` on the facade as the negative control). Swallowed I/O errors are
-  matched by kind, warned (`CacheUnsaved`) or propagated; failed rollbacks are
-  `Unrestored`. `fs::present` and `Root::remove_empty_dir` are the shared
-  "expected outcome" helpers.
+- Capability-based fs access (issue #10), design in `docs/design/capabilities.md`:
+  `fs::Root` (cap-std), typst reads only what `Allowed` admits, the asset pipeline reads
+  through `Confine`, no `std::fs` outside `src/fs*`.
+- Page identity phase 1, design in `docs/design/page-identity.md`: `Uid`
+  (`src/content/uid.rs`), the `id` frontmatter field in every dialect, `page.id` and the
+  listing row's `id`, duplicate and malformed errors, `PageId` renamed `PageKey`,
+  `baudelaire new` stamps, `baudelaire id` stamps the rest (`src/content/stamp/`).
 
 ## Next
 
-1. Page identity phase 1 (`docs/design/page-identity.md`): `Uid`, `id` field,
-   `page.id` exposed, duplicate/malformed errors, `PageKey`, `new` stamps,
-   `baudelaire id`. Phases 2 and 3 are designed, not scheduled.
-
-Release target 0.0.22: all of the above plus what is already on `main`.
+1. Release prep for 0.0.22.
+2. Page identity phase 2 (announce record key) and phase 3 (ledger and redirects) are
+   designed, not scheduled.
 
 ## Open
 

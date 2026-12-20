@@ -34,6 +34,7 @@ the block is read into the same dict.
   columns: 3,
   align: (left, left, left),
   table.header([Key], [Type], [Does]),
+  [`id`], [str], [The page's stable id, which survives a rename. Written by `baudelaire id` and `baudelaire new`, never by hand. See #link(<id>)[Page ids].],
   [`title`], [str], [The page title, used in `<title>`, listings, feeds and social tags.],
   [`date`], [datetime | str], [When it was published. A page joins the feeds and sorts in a `sort "date"` collection only when it has one.],
   [`updated`], [datetime | str], [When it last changed materially. Reported as the sitemap's `lastmod` and a feed entry's `updated`, while `date` stays put.],
@@ -86,6 +87,51 @@ listing row carries:
 They read the same in a listing, as `entry.description`, `entry.image`,
 `entry.alt` and `entry.author`, so a card component draws the very image the
 `og:image` tag names.
+
+== Page ids <id>
+
+A page is known by where it sits, so renaming the file or setting a `slug` makes
+it a different page. An `id` is a name that moves with the file instead:
+
+```typ
+#let frontmatter = (
+  id: "3lbm7wqk2fh6x",
+  title: "Hello",
+)
+```
+
+It is thirteen characters of `234567abcdefghijklmnopqrstuvwxyz`, the first one
+from `234567abcdefghij`. A markdown page writes the same key in its fenced block.
+Nothing in the build uses it yet, and a page without one builds exactly as before.
+
+#table(
+  columns: 2,
+  align: (left, left),
+  table.header([Command], [Does]),
+  [`baudelaire new <path>`], [Writes a fresh `id` into the page it scaffolds.],
+  [`baudelaire id`], [Stamps every page that has none, and touches nothing else. See #link("../lookup/cli.typ#id")[the CLI reference].],
+)
+
+A build never writes to your content, so the id is always one of these two
+commands' doing. Stamping changes a page's source, so the next build rebuilds each
+stamped page once.
+
+Templates read it as `page.id`, `none` on an unstamped page, which makes a stable
+anchor or DOM id:
+
+```typ
+#html.elem("article", attrs: (id: page.id))[#body]
+```
+
+Two failures are errors, never a quiet fallback:
+
+#table(
+  columns: 2,
+  align: (left, left),
+  table.header([Mistake], [Fix]),
+  [An `id` that is not an id: wrong length, wrong characters, or not a string.], [Remove it and run `baudelaire id`. A site that already uses `id` for its own data renames that key.],
+  [Two pages with one `id`, which is what copying a file does.], [In the copy, delete the `id` line and run `baudelaire id`. Starting a translation from a copy is the usual case.],
+)
 
 == Naming a URL outright
 

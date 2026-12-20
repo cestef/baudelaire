@@ -104,6 +104,7 @@ component renders a collection index, a
   [`url`], [str], [The page's permalink.],
   [`label`], [str], [Its title.],
   [`collection`], [str], [The collection it belongs to. Empty for a row with no page behind it.],
+  [`id`], [str or none], [Its stable id, or `none` for an unstamped page.],
   [`lang`], [str], [Its language code.],
   [`date`], [str or none], [Its date as ISO-8601, for a `<time datetime>`.],
   [`display`], [str or none], [The same date written the way the page's language writes one.],

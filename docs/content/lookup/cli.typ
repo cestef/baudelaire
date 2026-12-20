@@ -24,6 +24,7 @@ Every command has a visible short alias, so `baudelaire b` builds and
   [`serve`], [`s`], [Build, serve, watch, live-reload.],
   [`check`], [`c`], [Compile and check links, writing nothing.],
   [`new <path>`], [`n`], [Scaffold one content file.],
+  [`id`], [--], [Give every page that has no id one.],
   [`deploy`], [`d`], [Build, then upload to the configured destination.],
   [`announce`], [`a`], [Build, then announce the site's metadata.],
   [`init [dir]`], [`i`], [Scaffold a whole project.],
@@ -206,6 +207,34 @@ the page will occupy. A bare name lands under the content directory; an explicit
 Drafting is the default, so a new page stays unpublished until you clear the
 flag. `--open` still works as an alias of `-e`; it is unrelated to
 `serve --open`, which opens a browser.
+
+== id <id>
+
+```sh
+baudelaire id
+```
+
+Writes a stable #link("../write/frontmatter.typ#id")[page id] into every page
+that has none, prints one line per stamped page, and touches nothing else. A page
+that already has an `id` is not opened. Running it twice stamps nothing the second
+time. It takes no flags beyond the #link(<global>)[global ones].
+
+The edit is made on the page's syntax, never by searching the text:
+
+#table(
+  columns: 2,
+  align: (left, left),
+  table.header([Page], [Gets]),
+  [`.typ` with a `#let frontmatter = (..)` dict], [`id: "..",` as the dict's first entry, at the indentation of the entries after it.],
+  [`.typ` with no frontmatter], [A `#let frontmatter = (id: "..",)` line at the top.],
+  [`.md` with a YAML, TOML or KDL block], [The key as the block's first line, in that block's own syntax.],
+  [`.md` with no block], [A YAML block holding the id.],
+  [`.typ` whose frontmatter is computed or imported], [Nothing. The page is refused and the line to add by hand is printed.],
+)
+
+The refused pages are listed at the end, every other page is still stamped, and the
+exit status is 1. Stamping changes each page's source, so the next build rebuilds
+the stamped pages once.
 
 == deploy
 

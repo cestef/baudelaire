@@ -121,7 +121,7 @@ a known asset. The default export is the raw map.
 
 An array of rows, one per authored page, the same shape a generated listing hands
 its template and the Typst `/.baudelaire/site/pages.typ` catalogue serves:
-`url`, `label`, `collection`, `lang`, `date`, `display`, `note`, `description`,
+`url`, `label`, `collection`, `id`, `lang`, `date`, `display`, `note`, `description`,
 `image`, `alt`, `author`, `taxonomies`, `extra`. Generated listings and the
 not-found page are excluded.
 

@@ -277,6 +277,7 @@ A row is the same shape a generated listing hands its template as
   [`url`], [The page's permalink.],
   [`label`], [Its title.],
   [`collection`], [The collection it belongs to.],
+  [`id`], [Its stable id, or `none` for an unstamped page.],
   [`lang`], [Its language code.],
   [`date`], [The date, ISO, or `none`.],
   [`display`], [The same date, localized, or `none`.],

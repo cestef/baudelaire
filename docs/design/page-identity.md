@@ -1,6 +1,6 @@
 # Page identity: separating what a page *is* from where it *sits*
 
-Status: accepted. Phase 1 is being built; phases 2 and 3 are designed, not scheduled.
+Status: accepted. Phase 1 is built; phases 2 and 3 are designed, not scheduled.
 
 ## The problem
 
@@ -87,7 +87,7 @@ The uid is shaped like an atproto TID: **13 characters of the base32-sortable al
 - Parsed strictly: exactly 13 characters from the alphabet, top bit clear. One value has
   one spelling, so duplicate detection compares values and strings alike.
 
-`getrandom` is already linked unconditionally (via russh), so this adds no dependency.
+`getrandom` is already in the tree (via the crypto stack), so it adds no code; it is named as a direct dependency because cargo needs that to call it.
 
 Rejected:
 - **26-character Crockford base32 of 128 bits.** Not a valid TID, so it cannot be the
@@ -228,12 +228,12 @@ which is exactly where a wrong answer ships.
 | File | Change |
 |---|---|
 | `src/content/uid.rs` | new: `Uid` (`FromStr`, `Display`, random generation, serde) |
-| `src/atproto/id.rs` | `ALPHABET` shared with `Uid` |
-| `src/content/page.rs` | `PageId` renamed `PageKey`; `Page::uid: Option<Uid>` |
+| `src/atproto/id.rs` | `ALPHABET` and `Rkey::tid` shared with `Uid`; the module is built in every flavor, only the client stays behind `announce` |
+| `src/content/page.rs` | `PageId` renamed `PageKey`; `Page::uid()` reads `Frontmatter::id`, the one home of the value |
 | `src/content/frontmatter/mod.rs` | one `FIELDS` row |
 | `src/content/discovery.rs` | duplicate detection |
 | `src/error/content.rs` | duplicate uid, malformed uid, unstampable frontmatter |
 | `src/engine/compile/prepare.rs` | `page.id` in the template binding |
 | `src/cli/scaffold/draft.rs` | `new` stamps |
-| `src/cli/id.rs` | new: the backfill subcommand, structural edits per dialect |
+| `src/cli/id.rs`, `src/content/stamp/` | new: the backfill subcommand; the structural edits live in `stamp/` (`literal.rs` for typst, `fence.rs` for markdown), each edit read back before it is written. Ids are written quoted in every dialect, so a YAML scalar like `2e5...` is never read as a number |
 | `docs/content/write/` | the `id` field, `baudelaire id`, `page.id` |
