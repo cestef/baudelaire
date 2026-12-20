@@ -280,6 +280,11 @@ impl<'a> At<'a> {
         .into()
     }
 
+    /// An `id` that is not a page id.
+    pub(super) fn malformed(self, fault: crate::content::uid::Malformed) -> BaudelaireErrorKind {
+        ContentError::malformed_uid(self.origin.path, self.origin.text(), self.span(), fault).into()
+    }
+
     /// A URL this key holds that would write outside the output directory.
     pub(super) fn traversal(self) -> BaudelaireErrorKind {
         ContentError::frontmatter_traversal(

@@ -18,6 +18,8 @@ use typst::syntax::{
 use crate::codegen;
 use crate::config::dispatch::Keys;
 use crate::config::{Config, FieldType};
+use crate::content::Uid;
+use crate::content::uid::Malformed;
 use crate::error::{ContentError, Result, SchemaError};
 
 /// One file a build generates *about* a page, which the page may decline.
@@ -57,6 +59,14 @@ type Shape = fn() -> FieldType;
 /// parses: the one table dispatch, the typo suggester and the schema check all
 /// read. Taxonomy keys are configured, so they are recognized dynamically.
 const FIELDS: &[(&str, Shape, Field)] = &[
+    (
+        "id",
+        || FieldType::Str,
+        |fm, v, at| {
+            fm.id = Some(v.uid(at)?);
+            Ok(())
+        },
+    ),
     (
         "title",
         || FieldType::Str,
@@ -232,6 +242,9 @@ const FIELDS: &[(&str, Shape, Field)] = &[
 /// through the discovery cache.
 #[derive(Hash, Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Frontmatter {
+    /// The page's stable identity, absent until `baudelaire id` or `new` writes one.
+    #[serde(default)]
+    pub id: Option<Uid>,
     pub title: Option<String>,
     pub date: Option<time::Date>,
     /// When the page last changed materially, distinct from `date`, which is
@@ -558,6 +571,13 @@ impl ValueExt for Value {
                 Some("write dates as `\"2024-01-01\"` or `datetime(year: 2024, month: 1, day: 1)`"),
             )),
         }
+    }
+
+    fn uid(&self, at: At<'_>) -> Result<Uid> {
+        let Self::Str(text) = self else {
+            return Err(at.malformed(Malformed::Kind { got: self.kind() }));
+        };
+        text.as_str().parse().map_err(|fault| at.malformed(fault))
     }
 
     fn strings(&self, at: At<'_>) -> Result<Vec<String>> {

@@ -52,7 +52,7 @@ const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const PRIME: u64 = 0x0000_0100_0000_01b3;
 /// The base32-sortable alphabet TIDs use, so derived keys sort and validate
 /// like native record keys.
-const ALPHABET: &[u8; 32] = b"234567abcdefghijklmnopqrstuvwxyz";
+pub(crate) const ALPHABET: &[u8; 32] = b"234567abcdefghijklmnopqrstuvwxyz";
 
 /// A record key within a collection.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -77,11 +77,16 @@ impl Rkey {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(PRIME);
         }
-        hash &= 0x7fff_ffff_ffff_ffff;
+        Self::tid(hash)
+    }
+
+    /// The 13-character key spelling the low 63 bits of `bits`.
+    pub fn tid(bits: u64) -> Self {
+        let mut bits = bits & 0x7fff_ffff_ffff_ffff;
         let mut out = [0u8; 13];
         for slot in out.iter_mut().rev() {
-            *slot = ALPHABET[(hash & 0x1f) as usize];
-            hash >>= 5;
+            *slot = ALPHABET[(bits & 0x1f) as usize];
+            bits >>= 5;
         }
         Self(String::from_utf8(out.to_vec()).expect("base32 alphabet is ASCII"))
     }

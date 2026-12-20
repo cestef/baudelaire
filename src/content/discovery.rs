@@ -1,6 +1,7 @@
 //! Walking the content tree into collections: every content file under
 //! `content/` is assigned to exactly one [`Collection`].
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
@@ -8,8 +9,11 @@ use wax::Glob;
 use wax::prelude::*;
 
 use crate::config::{CollectionConfig, Config, Paths};
-use crate::content::Page;
 use crate::content::cache::DiscoveryCache;
+use crate::content::frontmatter::check::Step;
+use crate::content::frontmatter::origin::Located;
+use crate::content::{Page, Uid};
+use crate::error::content::UidPlace;
 use crate::error::{ContentError, Result};
 use crate::world::Project;
 
@@ -93,6 +97,7 @@ impl<'a> Discovery<'a> {
             .par_iter()
             .map(|(id, path)| Page::load(id, path, self.config, self.project, cache))
             .collect::<Result<Vec<_>>>()?;
+        self.unique(&pages)?;
         let mut groups: Vec<(String, Vec<Page>)> = Vec::new();
         for page in pages {
             match groups.iter_mut().find(|(id, _)| *id == page.collection) {
@@ -104,6 +109,28 @@ impl<'a> Discovery<'a> {
             .into_iter()
             .map(|(id, pages)| Collection::new(id, pages, self.config))
             .collect())
+    }
+
+    /// Refuse two pages carrying one id, naming both where each wrote it.
+    fn unique(&self, pages: &[Page]) -> Result<()> {
+        let mut seen: HashMap<Uid, &Page> = HashMap::new();
+        for page in pages {
+            let Some(uid) = page.uid() else { continue };
+            if let Some(first) = seen.insert(uid, page) {
+                return Err(
+                    ContentError::duplicate_uid(uid, self.place(first), self.place(page)).into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn place(&self, page: &Page) -> UidPlace {
+        let located = Located::of(&page.source, self.project).and_then(|found| {
+            let span = found.span(&[Step::Key("id".to_owned())])?;
+            Some((found.text().to_owned(), span))
+        });
+        UidPlace::new(&page.source, located)
     }
 
     /// Whether the site named its content directory something other than the

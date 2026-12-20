@@ -1,0 +1,97 @@
+// A page's stable id: written into its frontmatter, read in every dialect, and
+// never allowed to name two pages or to be something that is not an id.
+defaults {
+  files {
+    "config.kdl" #"""
+      site "T"
+      paths { content "content"; dist "public"; templates "templates" }
+      """#
+    "templates/page.typ" #"""
+      #let page(page, body) = html.elem("main", {
+        html.elem("p", "id=" + if page.id == none { "none" } else { page.id })
+        body
+      })
+      """#
+  }
+}
+
+scenario "a stamped typst page hands its id to the template" {
+  files {
+    "content/a.typ" #"""
+      #let frontmatter = (id: "3lbm7wqk2fh6x", title: "A", template: "page.typ",)
+      body
+      """#
+  }
+  expect {
+    ok
+    file "a/index.html" { contains "id=3lbm7wqk2fh6x" }
+  }
+}
+
+scenario "a page nobody stamped has no id" {
+  files {
+    "content/a.typ" #"""
+      #let frontmatter = (title: "A", template: "page.typ",)
+      body
+      """#
+  }
+  expect {
+    ok
+    file "a/index.html" { contains "id=none" }
+  }
+}
+
+scenario "a markdown page's id reaches the template from every dialect" {
+  requires "markdown"
+  files {
+    "content/y.md" "---\nid: \"3lbm7wqk2fh6x\"\ntitle: Y\ntemplate: page.typ\n---\n\nbody\n"
+    "content/t.md" "+++\nid = \"4lbm7wqk2fh6x\"\ntitle = \"T\"\ntemplate = \"page.typ\"\n+++\n\nbody\n"
+    "content/k.md" ";;;\nid \"5lbm7wqk2fh6x\"\ntitle \"K\"\ntemplate \"page.typ\"\n;;;\n\nbody\n"
+  }
+  expect {
+    ok
+    file "y/index.html" { contains "id=3lbm7wqk2fh6x" }
+    file "t/index.html" { contains "id=4lbm7wqk2fh6x" }
+    file "k/index.html" { contains "id=5lbm7wqk2fh6x" }
+  }
+}
+
+scenario "an id that is not a page id fails the build" {
+  files {
+    "content/a.typ" #"""
+      #let frontmatter = (id: "hello", title: "A",)
+      body
+      """#
+  }
+  expect {
+    fails { code "baudelaire::content::malformed_uid" }
+  }
+}
+
+scenario "an id of the wrong type fails the build" {
+  files {
+    "content/a.typ" #"""
+      #let frontmatter = (id: 7, title: "A",)
+      body
+      """#
+  }
+  expect {
+    fails { code "baudelaire::content::malformed_uid" }
+  }
+}
+
+scenario "two pages carrying one id are refused, naming both" {
+  files {
+    "content/a.typ" #"""
+      #let frontmatter = (id: "3lbm7wqk2fh6x", title: "A",)
+      a
+      """#
+    "content/a.de.typ" #"""
+      #let frontmatter = (id: "3lbm7wqk2fh6x", title: "A",)
+      a
+      """#
+  }
+  expect {
+    fails { code "baudelaire::content::duplicate_uid" }
+  }
+}

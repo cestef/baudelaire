@@ -4,7 +4,7 @@ use crate::config::{Config, Permalink};
 use crate::content::cache::DiscoveryCache;
 use crate::content::discovery::ROOT;
 use crate::content::stem::Stem;
-use crate::content::{Frontmatter, Slug, Strings};
+use crate::content::{Frontmatter, Slug, Strings, Uid};
 use crate::error::{ContentError, Result};
 use crate::world::Project;
 
@@ -227,6 +227,11 @@ impl Page {
             template,
             lang,
         }
+    }
+
+    /// This page's stable identity, if it has been stamped with one.
+    pub fn uid(&self) -> Option<Uid> {
+        self.frontmatter.id
     }
 
     pub(super) fn sibling(&self) -> Sibling {

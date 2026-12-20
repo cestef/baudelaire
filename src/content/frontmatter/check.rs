@@ -13,6 +13,8 @@ pub(super) trait ValueExt {
     fn boolean(&self, at: At<'_>) -> Result<bool>;
     fn integer(&self, at: At<'_>) -> Result<i64>;
     fn date(&self, at: At<'_>) -> Result<time::Date>;
+    /// A string spelling a page id exactly.
+    fn uid(&self, at: At<'_>) -> Result<crate::content::Uid>;
     fn strings(&self, at: At<'_>) -> Result<Vec<String>>;
     /// A string that names a URL this page writes, refused when it climbs out
     /// of the output directory.

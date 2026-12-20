@@ -353,6 +353,7 @@ dependencies = [
  "encre-css",
  "flate2",
  "flume",
+ "getrandom 0.4.3",
  "grass",
  "hmac",
  "image",

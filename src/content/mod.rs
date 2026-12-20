@@ -21,6 +21,7 @@ pub mod sourcemap;
 mod stem;
 pub mod strings;
 pub mod taxonomy;
+pub mod uid;
 pub mod verbatim;
 
 pub use cache::DiscoveryCache;
@@ -38,6 +39,7 @@ pub use slug::Slug;
 pub use sourcemap::{Rebased, SourceMap};
 pub use strings::Strings;
 pub use taxonomy::Taxonomy;
+pub use uid::Uid;
 pub use verbatim::Verbatim;
 
 use crate::config::Config;

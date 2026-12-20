@@ -80,6 +80,8 @@ pub(in crate::engine) struct Context {
     /// graph it comes from does not exist until every page has rendered.
     pub backlinks: Value,
     pub url: Value,
+    /// The page's stable id, or `none` for a page nobody stamped.
+    pub id: Value,
     pub collection: Value,
     /// The files sitting beside a page bundle, as authored name to served URL.
     /// Empty for a page that shares its directory with its neighbours.
@@ -122,6 +124,7 @@ impl Context {
             backlinks,
             date,
             url,
+            id,
             collection,
             assets,
             source,
@@ -141,6 +144,7 @@ impl Context {
             ("backlinks", backlinks.clone()),
             ("date", date.clone()),
             ("url", url.clone()),
+            ("id", id.clone()),
             ("collection", collection.clone()),
             ("assets", assets.clone()),
             ("source", source.clone()),
@@ -240,6 +244,7 @@ mod tests {
             backlinks: raw("()"),
             date: Value::None,
             url: Value::str("/posts/a/"),
+            id: Value::str("3lbm7wqk2fh6x"),
             collection: Value::str("posts"),
             assets: raw("(:)"),
             source: Value::str("/content/posts/a.typ"),
@@ -254,7 +259,7 @@ mod tests {
         format!(
             "(frontmatter: {frontmatter}, taxonomies: (:), credits: (:), members: (), \
              nav: (prev: none, next: none), lang: \"en\", translations: (), strings: (:), \
-             reading: (words: 0, minutes: 0), backlinks: (), date: none, url: \"/posts/a/\", \
+             reading: (words: 0, minutes: 0), backlinks: (), date: none, url: \"/posts/a/\", id: \"3lbm7wqk2fh6x\", \
              collection: \"posts\", assets: (:), source: \"/content/posts/a.typ\", \
              git: none)"
         )

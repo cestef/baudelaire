@@ -30,6 +30,8 @@ pub struct Item {
     /// The collection the page belongs to; empty for a row with no page behind
     /// it, as a term index's rows are.
     collection: String,
+    /// The page's stable id, absent for an unstamped page and for a row with no page behind it.
+    id: Option<String>,
     /// The page's language code, empty for the same reason as `collection`.
     lang: String,
     date: Option<String>,
@@ -55,6 +57,7 @@ impl Item {
             url: url.into(),
             label: label.into(),
             collection: String::new(),
+            id: None,
             lang: String::new(),
             date: None,
             display: None,
@@ -74,6 +77,7 @@ impl Item {
         let fm = &page.frontmatter;
         Self {
             collection: page.collection.clone(),
+            id: page.uid().map(|uid| uid.to_string()),
             lang: page.lang.clone(),
             date: fm.date.map(|d| crate::content::Iso(d).to_string()),
             display: fm
@@ -93,13 +97,14 @@ impl Item {
         }
     }
 
-    /// This row as a typst [`Value`]: `(url, label, collection, lang, date,
+    /// This row as a typst [`Value`]: `(url, label, collection, id, lang, date,
     /// display, note, description, image, alt, author, taxonomies, extra)`.
     pub fn value(&self) -> Value {
         Value::dict([
             ("url", Value::str(&self.url)),
             ("label", Value::str(&self.label)),
             ("collection", Value::str(&self.collection)),
+            ("id", Value::opt(self.id.clone())),
             ("lang", Value::str(&self.lang)),
             ("date", Value::opt(self.date.clone())),
             ("display", Value::opt(self.display.clone())),

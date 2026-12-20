@@ -212,7 +212,12 @@ impl<'a> Prepare<'a> {
             ),
             ("url".to_owned(), Value::str(&page.permalink)),
             ("lang".to_owned(), Value::str(&page.lang)),
+            ("id".to_owned(), Self::uid(page)),
         ])
+    }
+
+    fn uid(page: &Page) -> Value {
+        Value::opt(page.uid().map(|uid| uid.to_string()))
     }
 
     /// The synthetic module binding `page` to the template `file` under `dir`,
@@ -286,6 +291,7 @@ impl<'a> Prepare<'a> {
             backlinks: backlinks.value(page),
             date: self.date(page),
             url: Value::str(self.config.prefixed(&page.permalink)),
+            id: Self::uid(page),
             collection: Value::str(page.section()),
             assets: self.colocated(page)?,
             source: self.source(page),

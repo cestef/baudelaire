@@ -244,6 +244,45 @@ pub enum ContentError {
         second: String,
     },
 
+    #[error("frontmatter {} in {} is not a page id", Code("id"), Text(.path))]
+    #[diagnostic(
+        code(baudelaire::content::malformed_uid),
+        help(
+            "a page id is the 13 characters `baudelaire id` writes, like `3lbm7wqk2fh6x`; a site that already uses `id` for its own data must rename that key"
+        )
+    )]
+    MalformedUid {
+        path: String,
+        #[source]
+        fault: crate::content::uid::Malformed,
+        #[source_code]
+        page: Option<NamedSource<String>>,
+        #[label("not a page id")]
+        span: Option<SourceSpan>,
+    },
+
+    #[error("{} and {} carry the same page id {}", Text(.first), Text(.second), Code(.uid))]
+    #[diagnostic(
+        code(baudelaire::content::duplicate_uid),
+        help(
+            "copying a file copies its id; for a translation started from a copy, delete the `id` line from the copy and run `baudelaire id`"
+        )
+    )]
+    DuplicateUid {
+        uid: String,
+        first: String,
+        second: String,
+        #[related]
+        places: Vec<UidPlace>,
+    },
+
+    #[error("the system has no randomness to make a page id from")]
+    #[diagnostic(code(baudelaire::content::uid_entropy))]
+    UidEntropy {
+        #[source]
+        error: getrandom::Error,
+    },
+
     #[error(
         "terms {} and {} of {} both slug to {}",
         Code(.first),
@@ -261,6 +300,34 @@ pub enum ContentError {
         first: String,
         second: String,
     },
+}
+
+/// One of the places a page id is written, shown as the line that carries it.
+#[derive(Error, Diagnostic, Debug)]
+#[error("{} carries it here", Text(.path))]
+#[diagnostic(code(baudelaire::content::uid_place))]
+pub struct UidPlace {
+    path: String,
+    #[source_code]
+    page: Option<NamedSource<String>>,
+    #[label("this id")]
+    span: Option<SourceSpan>,
+}
+
+impl UidPlace {
+    /// The place `path` writes its id, `None` where the page could not be re-read.
+    pub fn new(path: &std::path::Path, located: Option<(String, SourceSpan)>) -> Self {
+        let named = path.display().to_string();
+        let (page, span) = match located {
+            Some((text, span)) => (Some(NamedSource::new(named.clone(), text)), Some(span)),
+            None => (None, None),
+        };
+        Self {
+            path: named,
+            page,
+            span,
+        }
+    }
 }
 
 impl ContentError {
@@ -522,6 +589,30 @@ impl ContentError {
         }
     }
 
+    pub fn malformed_uid(
+        path: &std::path::Path,
+        source: &str,
+        span: Option<SourceSpan>,
+        fault: crate::content::uid::Malformed,
+    ) -> Self {
+        let (page, span) = Self::located(path, source, span);
+        Self::MalformedUid {
+            path: path.display().to_string(),
+            fault,
+            page,
+            span,
+        }
+    }
+
+    pub fn duplicate_uid(uid: crate::content::Uid, first: UidPlace, second: UidPlace) -> Self {
+        Self::DuplicateUid {
+            uid: uid.to_string(),
+            first: first.path.clone(),
+            second: second.path.clone(),
+            places: vec![first, second],
+        }
+    }
+
     pub fn collision(target: &str, first: &str, second: &str) -> Self {
         Self::Collision {
             target: target.to_owned(),
@@ -537,6 +628,12 @@ impl ContentError {
             first: first.to_owned(),
             second: second.to_owned(),
         }
+    }
+}
+
+impl From<getrandom::Error> for ContentError {
+    fn from(error: getrandom::Error) -> Self {
+        Self::UidEntropy { error }
     }
 }
 
