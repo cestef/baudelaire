@@ -6,7 +6,9 @@
 
 - Capability-based fs access (issue #10), design in `docs/design/capabilities.md`:
   `fs::Root` (cap-std), typst reads only what `Allowed` admits, the asset pipeline reads
-  through `Confine`, no `std::fs` outside `src/fs*`.
+  through `Confine`, no `std::fs` outside `src/fs*`. No I/O failure reads as an
+  answer: probes return `Result<bool>`, work after correct output warns, a garbled
+  env var is `env::unicode` (`crate::env::Var`).
 - Page identity phase 1, design in `docs/design/page-identity.md`: `Uid`
   (`src/content/uid.rs`), the `id` frontmatter field in every dialect, `page.id` and the
   listing row's `id`, duplicate and malformed errors, `PageId` renamed `PageKey`,

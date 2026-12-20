@@ -265,30 +265,46 @@ lookups, russh's key load (site-owned), and every subprocess. Each is listed in
    symlink_metadata, canonicalize, read_dir, read_link, try_exists}` and the types
    `File`, `OpenOptions`, `DirBuilder`; `src/lib.rs` denies both lints for the
    library crate, and `Cargo.toml` allows them for the tests and benches, which are
-   other crates and build fixtures freely. `src/fs.rs` carries the one
-   `#[expect(clippy::disallowed_methods, clippy::disallowed_types)]`. That
-   expectation is the negative control: a facade that stops calling `std::fs`, or a
-   lint that stops firing, fails the build as an unfulfilled expectation.
+   other crates and build fixtures freely. `src/fs/ops.rs` and `src/fs/resolve.rs`
+   carry the only `#[expect(clippy::disallowed_methods, clippy::disallowed_types)]`.
+   Those expectations are the negative control: a facade that stops calling
+   `std::fs`, or a lint that stops firing, fails the build as an unfulfilled
+   expectation.
 
-   Swallowed I/O errors were fixed in the same milestone. The rule per site: an
-   expected outcome is matched by kind (`fs::present` turns `NotFound` into `None`,
-   `Root::remove_empty_dir` accepts `DirectoryNotEmpty` and `NotADirectory`, which
-   `Lock::settled` used to), anything else propagates. A cache that cannot be
-   written after correct output is a `CacheUnsaved` warning where a `Ui` is
-   reachable (the link record, the publish skip-cache, an unknown host key that
-   could not be recorded) and an error elsewhere (the asset memo, the page store).
-   A rollback that fails while handling an earlier error is `Unrestored`: the first
-   error is its source and the rollback failure is related (asset publish, build
-   cleanup, an upload's staging file).
+   No I/O failure is read as an answer. The rule per site: an expected outcome is
+   matched by kind (`FsError::absent` is `NotFound` or `NotADirectory`, which
+   `fs::present` turns into `None`; `Root::remove_empty_dir` also accepts
+   `DirectoryNotEmpty`), anything else propagates. The probes follow it:
+   `fs::exists`, `is_file`, `is_dir`, `is_symlink` and the `Root` ones return
+   `Result<bool>`, and `fs::canonical` and `fs::resolved` fall back to the lexical
+   spelling only for a path that is absent. A link out of a `Root` is an escape
+   error from a probe too, so `verbatim` reports it as outside the page's folder.
 
-   Residuals, each a probe or an enrichment whose failure the real read reports:
-   content hashes of files (`Hash::of_file`, `Config::digest_of`, the font scan) read
-   an unreadable file as absent, and the compile that uses it fails with the cause;
-   `Gate` probes for markdown and sass sources, `Verbatim::locate`, and the
-   `Path`-shaped `fs::exists`, `is_file` and `is_dir` answer no for an unreadable
-   path; the snippets in `Located::of`, `LinkError::missing` and `Flaws` re-read a
-   source to decorate a diagnostic and never fail it; the dev server answers a
-   client that hung up with nothing.
+   Where the caller's question is yes-or-no and a wrong yes only costs work, a
+   failure is the safe answer and the work that follows reports it: a cache entry
+   whose dependency cannot be hashed is a miss, a sidecar or bundle that cannot be
+   looked at is drawn again, a changed path the watcher cannot resolve warns
+   (`ChangeUnresolved`) and rebuilds. A compiler that asks yes-or-no through a
+   foreign trait (grass's `Fs`, rolldown's load hook) is answered no or handed a
+   `Withheld`, and `Refused` keeps the typed reason for the compile error.
+
+   Work after correct output warns where it fails: the build cache's pruning
+   (`CacheUnpruned`), a cached page that cannot be read (`CacheUnread`, compiled
+   again), the asset memo (`MemoUnsaved`), mtime stamps (`Unstamped`), emptied
+   directories in `dist` (`PruneKept`), the tree an asset publish moved aside
+   (`AsideKept`), an SSH teardown (`SessionUnclosed`), a dev-server response the
+   browser did not hang up on (`ResponseUnsent`), an editor's exit
+   (`EditorUnreaped`). A rollback that fails while handling an earlier error is
+   `Unrestored`: the first error is its source and the rollback failure is related
+   (asset publish, build cleanup, an upload's staging file, `fs::write_atomic`).
+
+   A source read again only to decorate a diagnostic (an entity's profile, a
+   broken link's page, a lint finding's file, a duplicate id) that cannot be read
+   keeps the diagnostic and relates an `Unread` note saying why. A dependency typst
+   read that cannot be resolved to a path fails the compile; only a generated
+   module, served from memory, has none. Environment variables go through
+   `crate::env::Var`: one that is set but not UTF-8 is `env::unicode`, never unset,
+   which a `${VAR:-default}` would otherwise turn into its default.
 
 Each milestone adds a negative-control e2e per hole it closes: a theme fixture
 that tries the escape and must fail.
