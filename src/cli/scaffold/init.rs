@@ -245,7 +245,9 @@ impl<'a> Placement<'a> {
             Self::Resolved => {}
             #[cfg(feature = "themes")]
             Self::Shipped(spec, theme) => {
-                let written = theme.fetched().install(&target.join(spec))?;
+                let written = theme
+                    .fetched()
+                    .install(&crate::fs::Root::create(target.join(spec))?)?;
                 ui.section("theme");
                 ui.arrow(
                     theme.name,

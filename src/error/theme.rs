@@ -257,6 +257,16 @@ impl ThemeError {
         }
     }
 
+    /// `error` as the theme-level refusal when it is a path leaving the theme
+    /// directory, and as itself otherwise.
+    pub fn confined(error: crate::error::FsError) -> crate::error::BaudelaireErrorKind {
+        if error.escaped() {
+            Self::linked(error.path().display()).into()
+        } else {
+            error.into()
+        }
+    }
+
     pub fn linked(path: impl std::fmt::Display) -> Self {
         Self::Linked {
             path: path.to_string(),

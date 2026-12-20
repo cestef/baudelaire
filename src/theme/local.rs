@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::install::Lock;
 use super::source::{Fetched, Fetching, Origin, Source};
 use crate::error::{Result, ThemeError};
+use crate::fs::Root;
 
 /// A directory read as a theme.
 pub struct Local;
@@ -24,26 +25,22 @@ impl Local {
     /// theme's files, and the lock is the other copy's record of what
     /// baudelaire wrote there.
     pub fn read(
-        root: &Path,
+        dir: &Path,
         name: String,
         about: Option<String>,
         origin: Origin,
     ) -> Result<Fetched> {
-        if !root.is_dir() {
-            return Err(ThemeError::missing(&root.display().to_string()).into());
-        }
-        let tree = crate::fs::Walk::new(root)
+        let root = Root::open(dir).map_err(|_| ThemeError::missing(&dir.display().to_string()))?;
+        let files: BTreeMap<PathBuf, Vec<u8>> = root
+            .beneath()
             .skipping(|dir| dir.file_name().is_some_and(|name| name == ".git"))
-            .tree()?;
-        let files: BTreeMap<PathBuf, Vec<u8>> = tree
-            .files
-            .iter()
-            .filter_map(|path| Some((path.strip_prefix(root).ok()?.to_path_buf(), path)))
-            .filter(|(rel, _)| rel != Path::new(Lock::FILE))
-            .map(|(rel, path)| crate::fs::read(path).map(|bytes| (rel, bytes)))
-            .collect::<Result<_>>()?;
+            .files()?
+            .into_iter()
+            .filter(|rel| rel != Path::new(Lock::FILE))
+            .map(|rel| root.read(&rel).map(|bytes| (rel, bytes)))
+            .collect::<std::result::Result<_, _>>()?;
         if files.is_empty() {
-            return Err(ThemeError::empty(&root.display().to_string()).into());
+            return Err(ThemeError::empty(&dir.display().to_string()).into());
         }
         Ok(Fetched {
             name,
@@ -139,5 +136,28 @@ mod tests {
                 .fetch(&Origin::Path { path: dir }, &Fetching::default())
                 .is_err()
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_out_of_the_directory_is_not_read_into_the_theme() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("plume");
+        std::fs::create_dir_all(dir.join("static")).expect("mkdir");
+        std::fs::write(tmp.path().join("secret"), "s3cret").expect("write");
+        std::fs::write(dir.join("theme.kdl"), "lang \"fr\"\n").expect("write");
+        std::os::unix::fs::symlink(tmp.path().join("secret"), dir.join("static/leak"))
+            .expect("link");
+        std::os::unix::fs::symlink(tmp.path(), dir.join("up")).expect("link");
+
+        let fetched = Local
+            .fetch(&Origin::Path { path: dir }, &Fetching::default())
+            .expect("read");
+
+        let paths: Vec<String> = fetched
+            .paths()
+            .map(|rel| rel.display().to_string())
+            .collect();
+        assert_eq!(paths, ["theme.kdl"]);
     }
 }

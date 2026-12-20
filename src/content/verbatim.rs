@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::content::{Collection, Page};
 use crate::error::{ContentError, Result};
-use crate::fs::Contained;
+use crate::fs::{Contained, Root};
 
 /// One `verbatim` entry of one page: the file or folder it names, and where its
 /// copy lands under `dist`.
@@ -20,8 +20,12 @@ impl Verbatim {
     /// What `entry` names beside the page at `page`, or `None` when it names
     /// nothing there; a symlink is not followed out of the page's directory.
     pub fn locate(page: &Path, entry: &str) -> Option<PathBuf> {
-        let path = Contained::new(entry)?.under_real(page.parent()?)?;
-        path.exists().then_some(path)
+        let dir = page.parent()?;
+        let inside = Contained::new(entry)?;
+        Root::open(dir)
+            .ok()?
+            .exists(inside.path())
+            .then(|| inside.under(dir))
     }
 
     /// Every entry `page` declared, in the order it declared them.
@@ -63,5 +67,38 @@ impl Verbatim {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Verbatim;
+
+    #[test]
+    fn an_entry_is_found_beside_its_page() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("post.typ"), "").unwrap();
+        std::fs::write(tmp.path().join("data.csv"), "").unwrap();
+
+        let found = Verbatim::locate(&tmp.path().join("post.typ"), "data.csv");
+
+        assert_eq!(found, Some(tmp.path().join("data.csv")));
+        assert_eq!(Verbatim::locate(&tmp.path().join("post.typ"), "gone"), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_out_of_the_page_directory_is_not_an_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let page = tmp.path().join("site/post.typ");
+        std::fs::create_dir_all(tmp.path().join("site")).unwrap();
+        std::fs::write(&page, "").unwrap();
+        std::fs::write(tmp.path().join("secret"), "").unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("secret"), tmp.path().join("site/leak"))
+            .unwrap();
+        std::os::unix::fs::symlink(tmp.path(), tmp.path().join("site/up")).unwrap();
+
+        assert_eq!(Verbatim::locate(&page, "leak"), None);
+        assert_eq!(Verbatim::locate(&page, "up/secret"), None);
     }
 }

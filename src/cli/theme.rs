@@ -8,6 +8,7 @@ use owo_colors::OwoColorize;
 use super::{Cx, Run};
 use crate::config::Config;
 use crate::error::Result;
+use crate::fs::Root;
 use crate::ui::{Count, Paths};
 
 #[derive(Args, Debug, Clone)]
@@ -116,21 +117,21 @@ impl ThemeArgs {
         for theme in BUNDLED {
             cx.ui.arrow(theme.name, theme.about);
             let rel = theme.dir(says.theme());
-            if let Some(lock) = Lock::read(&cx.root.join(&rel)) {
-                cx.ui.item(Self::installed(cx, &rel, &lock));
+            if let Some((root, lock)) = Lock::at(&cx.root.join(&rel)) {
+                cx.ui.item(Self::installed(&root, &rel, &lock));
             }
         }
 
-        let mut mine: Vec<(PathBuf, Lock)> = Self::vendored(cx, says)
+        let mut mine: Vec<(PathBuf, Root, Lock)> = Self::vendored(cx, says)
             .into_iter()
-            .filter(|(_, lock)| Bundled::find(&lock.theme).is_err())
+            .filter(|(_, _, lock)| Bundled::find(&lock.theme).is_err())
             .collect();
-        mine.sort_by(|a, b| a.1.theme.cmp(&b.1.theme));
+        mine.sort_by(|a, b| a.2.theme.cmp(&b.2.theme));
         if !mine.is_empty() {
             cx.ui.section("yours");
-            for (rel, lock) in mine {
+            for (rel, root, lock) in mine {
                 cx.ui.arrow(&lock.theme, lock.origin().label());
-                cx.ui.item(Self::installed(cx, &rel, &lock));
+                cx.ui.item(Self::installed(&root, &rel, &lock));
             }
         }
 
@@ -143,22 +144,22 @@ impl ThemeArgs {
     /// Every installed copy this project has: the directories under `themes/`,
     /// plus wherever the config's own `theme` line points, which is the one
     /// place a copy can be that nothing else would look.
-    fn vendored(cx: &Cx, says: &Says) -> Vec<(PathBuf, crate::theme::Lock)> {
+    fn vendored(cx: &Cx, says: &Says) -> Vec<(PathBuf, Root, crate::theme::Lock)> {
         use crate::theme::{Bundled, Lock};
 
         let named = says.theme().map(PathBuf::from).into_iter();
-        let under = std::fs::read_dir(cx.root.join(Bundled::DIR))
+        let under = Root::open(cx.root.join(Bundled::DIR))
+            .and_then(|themes| themes.entries(""))
+            .unwrap_or_default()
             .into_iter()
-            .flatten()
-            .filter_map(std::result::Result::ok)
-            .map(|entry| Path::new(Bundled::DIR).join(entry.file_name()));
+            .map(|name| Path::new(Bundled::DIR).join(name));
         let mut seen = std::collections::BTreeSet::new();
         named
             .chain(under)
             .filter(|rel| seen.insert(rel.clone()))
             .filter_map(|rel| {
-                let lock = Lock::read(&cx.root.join(&rel))?;
-                Some((rel, lock))
+                let (root, lock) = Lock::at(&cx.root.join(&rel))?;
+                Some((rel, root, lock))
             })
             .collect()
     }
@@ -166,12 +167,12 @@ impl ThemeArgs {
     /// One copy's line: where it is, and how much of it is yours now. Styled for
     /// the terminal, never marked up: the reporting methods write an
     /// `impl Display` straight out, backticks and all.
-    fn installed(cx: &Cx, rel: &Path, lock: &crate::theme::Lock) -> String {
+    fn installed(root: &Root, rel: &Path, lock: &crate::theme::Lock) -> String {
         use crate::theme::State;
 
         let at = rel.display().to_string();
         let edited = lock
-            .state(&cx.root.join(rel))
+            .state(root)
             .iter()
             .filter(|file| file.state == State::Edited)
             .count();
@@ -195,6 +196,13 @@ struct Vendored {
 impl Vendored {
     fn at(&self) -> String {
         self.rel.display().to_string()
+    }
+
+    /// The copy as a root, or the error for a theme that is not installed.
+    fn open(&self) -> Result<Root> {
+        Root::open(&self.dir).map_err(|_| {
+            crate::error::ThemeError::not_installed(&self.dir.display().to_string()).into()
+        })
     }
 
     /// The files a run left alone; `why` is the caller's, since `update` and
@@ -239,7 +247,7 @@ impl ThemeAddArgs {
         let origin = Origin::parse(&self.theme.name)?.within(self.subdir.clone());
         let fetched = origin.fetch(&says.fetching)?;
         let this = self.theme.vendored(cx, says.theme(), &fetched.name)?;
-        let written = fetched.install(&this.dir)?;
+        let written = fetched.install(&Root::create(&this.dir)?)?;
         let at = this.at();
         cx.ui.done(match written.len() {
             0 => format!("{} is already there", Paths(&at)),
@@ -271,7 +279,7 @@ impl ThemeArgsFor {
             cx.ui.detail(theme.about);
         }
 
-        let Some(lock) = Lock::read(&this.dir) else {
+        let Some((root, lock)) = Lock::at(&this.dir) else {
             if let Some(theme) = carried {
                 Ships::of(&theme.fetched()).print(cx);
             }
@@ -283,7 +291,7 @@ impl ThemeArgsFor {
             return Ok(());
         };
 
-        Ships::at(&this.dir).print(cx);
+        Ships::at(&root).print(cx);
         cx.ui.section("installed");
         cx.ui.arrow("at", Paths(&this.at()));
         cx.ui.arrow("from", lock.origin().label());
@@ -291,7 +299,7 @@ impl ThemeArgsFor {
             "written by",
             format_args!("baudelaire {}", lock.baudelaire.cyan()),
         );
-        for file in lock.state(&this.dir) {
+        for file in lock.state(&root) {
             let state = match file.state {
                 State::Pristine => continue,
                 State::Edited => "edited",
@@ -326,9 +334,9 @@ impl Ships {
     }
 
     /// A theme installed in the project, read off the disk.
-    fn at(dir: &Path) -> Self {
-        let files: Vec<PathBuf> = crate::theme::Lock::present(dir).into_iter().collect();
-        let defaults = std::fs::read_to_string(dir.join(crate::theme::Theme::CONFIG)).ok();
+    fn at(root: &Root) -> Self {
+        let files: Vec<PathBuf> = crate::theme::Lock::present(root).into_iter().collect();
+        let defaults = root.read_to_string(crate::theme::Theme::CONFIG).ok();
         Self::new(&files, defaults)
     }
 
@@ -385,13 +393,12 @@ impl ThemeUpdateArgs {
         use crate::theme::{Lock, Origin, State};
 
         let this = self.theme.vendored(cx, says.theme(), &self.theme.name)?;
-        let origin = match Lock::read(&this.dir) {
-            Some(lock) => lock.origin(),
+        let origin = match Lock::at(&this.dir) {
+            Some((_, lock)) => lock.origin(),
             None => Origin::parse(&self.theme.name)?,
         };
-        let tracked = origin
-            .fetch(&says.fetching)?
-            .update(&this.dir, self.force)?;
+        let fetched = origin.fetch(&says.fetching)?;
+        let tracked = fetched.update(&this.open()?, self.force)?;
         cx.ui.done(format_args!(
             "{} is at baudelaire {}",
             Paths(&this.at()),
@@ -420,7 +427,7 @@ impl ThemeUpdateArgs {
         use crate::theme::{Lock, State};
 
         let this = self.theme.vendored(cx, says.theme(), &self.theme.name)?;
-        let tracked = Lock::uninstall(&this.dir, self.force)?;
+        let tracked = Lock::uninstall(this.open()?, self.force)?;
         cx.ui.done(format_args!(
             "removed {} from {}",
             this.name.cyan(),

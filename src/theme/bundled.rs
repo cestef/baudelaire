@@ -157,7 +157,9 @@ mod tests {
         for theme in BUNDLED {
             let dir = tmp.path().join(theme.name);
             let fetched = theme.fetched();
-            let written = fetched.install(&dir).expect("install");
+            let written = fetched
+                .install(&crate::fs::Root::create(&dir).expect("root"))
+                .expect("install");
             assert!(!written.is_empty(), "{} wrote nothing", theme.name);
             assert!(
                 dir.join("theme.kdl").is_file(),
@@ -171,7 +173,13 @@ mod tests {
                 "{}: no templates",
                 theme.name
             );
-            assert_eq!(fetched.install(&dir).expect("reinstall").len(), 0);
+            assert_eq!(
+                fetched
+                    .install(&crate::fs::Root::create(&dir).expect("root"))
+                    .expect("reinstall")
+                    .len(),
+                0
+            );
         }
     }
 

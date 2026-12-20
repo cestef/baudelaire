@@ -120,6 +120,10 @@ impl FsError {
         if escaped { Op::Escape } else { op }
     }
 
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
     pub const fn escaped(&self) -> bool {
         matches!(self.op, Op::Escape)
     }
