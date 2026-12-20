@@ -40,6 +40,7 @@ pub enum Step {
     Exec,
     Upload,
     Delete,
+    Close,
 }
 
 impl fmt::Display for Step {
@@ -50,6 +51,7 @@ impl fmt::Display for Step {
             Self::Exec => "exec",
             Self::Upload => "upload",
             Self::Delete => "delete",
+            Self::Close => "close the connection",
         })
     }
 }

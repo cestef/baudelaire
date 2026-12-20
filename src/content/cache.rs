@@ -92,15 +92,21 @@ impl<'a> DiscoveryCache<'a> {
     /// never reports a hit and never persists, and `tracked` is the build's
     /// injected value trees, owned by the caller because [`Roots`] borrows
     /// them.
-    pub fn load(config: &Config, project: &'a Project, tracked: &'a [(String, Value)]) -> Self {
+    ///
+    /// A missing or corrupt manifest is empty; one that cannot be read is an
+    /// error.
+    pub fn load(
+        config: &Config,
+        project: &'a Project,
+        tracked: &'a [(String, Value)],
+    ) -> Result<Self> {
         let salt = Self::salt(config, project.modules());
         let dir = config.cache.dir.clone();
-        let prev = crate::fs::read(dir.join(MANIFEST))
-            .ok()
+        let prev = crate::fs::present(crate::fs::read(dir.join(MANIFEST)))?
             .and_then(|bytes| serde_json::from_slice::<Manifest>(&bytes).ok())
             .filter(|m| m.salt.as_ref() == Some(&salt))
             .unwrap_or_default();
-        Self {
+        Ok(Self {
             dir,
             root: config.root.clone(),
             enabled: config.cache.incremental,
@@ -109,7 +115,7 @@ impl<'a> DiscoveryCache<'a> {
             next: Mutex::new(Manifest::default()),
             digests: FileDigests::default(),
             analyzer: Analyzer::new(tracked.iter().map(Root::from).collect::<Roots>(), project),
-        }
+        })
     }
 
     /// Load a page's extracted frontmatter, whether the module exported one,

@@ -39,6 +39,8 @@ pub struct Checked {
     /// The `SHA256:…` form an operator compares out of band, which is only
     /// worth reporting for a verdict that is not a plain match.
     pub fingerprint: String,
+    /// Why the file could not be read, or a learned key written back.
+    pub cause: Option<KeyError>,
 }
 
 /// A shared slot the handler writes its verdict into: `check_server_key` can
@@ -60,16 +62,17 @@ impl KnownHosts {
     }
 
     /// Check `key`, learning and trusting an unseen host; failing to persist a
-    /// learned key is non-fatal, and only costs re-learning next time.
-    fn check(&self, key: &PublicKey) -> Verdict {
+    /// learned key is non-fatal, and only costs re-learning next time, so it
+    /// travels out as the cause beside the verdict.
+    fn check(&self, key: &PublicKey) -> (Verdict, Option<KeyError>) {
         match known_hosts::check_known_hosts(&self.host, self.port, key) {
-            Ok(true) => Verdict::Trusted,
-            Ok(false) => {
-                let _ = known_hosts::learn_known_hosts(&self.host, self.port, key);
-                Verdict::Learned
-            }
-            Err(KeyError::KeyChanged { .. }) => Verdict::Changed,
-            Err(_) => Verdict::Unverifiable,
+            Ok(true) => (Verdict::Trusted, None),
+            Ok(false) => (
+                Verdict::Learned,
+                known_hosts::learn_known_hosts(&self.host, self.port, key).err(),
+            ),
+            Err(KeyError::KeyChanged { .. }) => (Verdict::Changed, None),
+            Err(cause) => (Verdict::Unverifiable, Some(cause)),
         }
     }
 }
@@ -103,10 +106,11 @@ impl client::Handler for Client {
         presented: &PublicKeyOrCertificate,
     ) -> impl Future<Output = Result<bool, Self::Error>> {
         let key = &presented.public_key();
-        let verdict = self.known.check(key);
+        let (verdict, cause) = self.known.check(key);
         *self.verdict.lock() = Some(Checked {
             verdict,
             fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
+            cause,
         });
         std::future::ready(Ok(verdict.accepts(self.strict)))
     }

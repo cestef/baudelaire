@@ -299,6 +299,25 @@ impl russh_sftp::server::Handler for Sftp {
         Ok(Self::ok(id))
     }
 
+    /// Answers for a file the store holds, or a directory some stored path sits
+    /// under, and `NoSuchFile` for anything else.
+    async fn stat(
+        &mut self,
+        id: u32,
+        path: String,
+    ) -> Result<russh_sftp::protocol::Attrs, StatusCode> {
+        let rel = Self::rel(&path);
+        let store = self.store.lock().unwrap();
+        let below = format!("{rel}/");
+        let present = store.contains_key(&rel) || store.keys().any(|key| key.starts_with(&below));
+        present
+            .then(|| russh_sftp::protocol::Attrs {
+                id,
+                attrs: russh_sftp::protocol::FileAttributes::default(),
+            })
+            .ok_or(StatusCode::NoSuchFile)
+    }
+
     async fn remove(&mut self, id: u32, filename: String) -> Result<Status, StatusCode> {
         self.store.lock().unwrap().remove(&Self::rel(&filename));
         Ok(Self::ok(id))

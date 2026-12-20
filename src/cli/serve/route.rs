@@ -66,25 +66,27 @@ impl Route {
     /// Resolve a URL path to a file under [`dist`](Route::dist), honoring clean
     /// URLs. Every candidate is looked up through the [`Root`], so a
     /// `..`-laden or symlinked request can never escape the served directory.
-    fn resolve(&self, url: &str) -> Option<Found> {
+    fn resolve(&self, url: &str) -> Result<Option<Found>> {
         let (path, query) = url
             .split_once('?')
             .map_or((url, None), |(p, q)| (p, Some(q)));
         let rel = Self::below(&self.base, path).trim_start_matches('/');
         let rel = Percent::decode(rel);
-        let root = Root::open(&self.dist).ok()?;
+        let Some(root) = crate::fs::present(Root::open(&self.dist))? else {
+            return Ok(None);
+        };
         let base = Path::new(&rel);
-        if let Some(file) = Self::within(&root, base) {
-            return Some(Found::File(file));
+        if let Some(file) = Self::within(&root, base)? {
+            return Ok(Some(Found::File(file)));
         }
-        if let Some(index) = Self::within(&root, &base.join(Config::INDEX)) {
-            return Some(if path.ends_with('/') {
+        if let Some(index) = Self::within(&root, &base.join(Config::INDEX))? {
+            return Ok(Some(if path.ends_with('/') {
                 Found::File(index)
             } else {
                 Found::Slash(query.map_or_else(|| format!("{path}/"), |q| format!("{path}/?{q}")))
-            });
+            }));
         }
-        Self::within(&root, Path::new(&format!("{rel}.html"))).map(Found::File)
+        Ok(Self::within(&root, Path::new(&format!("{rel}.html")))?.map(Found::File))
     }
 
     /// `url` with the site's base path removed, which only happens where the
@@ -102,9 +104,37 @@ impl Route {
     /// The resolved path of `candidate` when it is an existing file in `root`,
     /// else `None`: a `..` or a symlink that would leave the tree resolves to
     /// nothing.
-    fn within(root: &Root, candidate: &Path) -> Option<PathBuf> {
-        let resolved = root.canonicalize(candidate).ok()?;
-        root.is_file(&resolved).then_some(resolved)
+    fn within(root: &Root, candidate: &Path) -> Result<Option<PathBuf>> {
+        let resolved = match root.canonicalize(candidate) {
+            Ok(resolved) => resolved,
+            Err(error)
+                if error.escaped()
+                    || matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        Ok(root.is_file(&resolved).then_some(resolved))
+    }
+
+    /// The site's own not-found page for `url`, when it emits one.
+    fn missing(&self, url: &str) -> Result<Option<PathBuf>> {
+        let Some(root) = crate::fs::present(Root::open(&self.dist))? else {
+            return Ok(None);
+        };
+        let scoped = self
+            .scope(url)
+            .map(|code| Path::new(code).join(Config::NOT_FOUND));
+        for candidate in scoped.into_iter().chain([PathBuf::from(Config::NOT_FOUND)]) {
+            if let Some(page) = Self::within(&root, &candidate)? {
+                return Ok(Some(page));
+            }
+        }
+        Ok(None)
     }
 
     /// The bytes of `rel`, a path [`resolve`](Route::resolve) found.
@@ -112,19 +142,19 @@ impl Route {
         Ok(Root::open(&self.dist)?.read(rel)?)
     }
 
-    pub(super) fn new(config: &Config, addr: Option<SocketAddr>) -> Self {
+    pub(super) fn new(config: &Config, addr: Option<SocketAddr>) -> Result<Self> {
         let dist = config.paths.dist.clone();
-        Self {
+        Ok(Self {
             dist,
             base: config.base_path().to_owned(),
-            open: Open::new(config),
+            open: Open::new(config)?,
             langs: if config.multilingual() {
                 config.langs().iter().map(|c| (*c).to_owned()).collect()
             } else {
                 Vec::new()
             },
             hosts: addr.map(Self::hosts).unwrap_or_default(),
-        }
+        })
     }
 
     /// The `Host` values a request may carry: the bound address as written, and
@@ -215,9 +245,10 @@ impl Handler {
         }
         let found = self.route.lock().resolve(&url);
         match found {
-            Some(Found::File(file)) => self.serve_file(req, &file, 200),
-            Some(Found::Slash(location)) => self.redirect(req, &url, &location),
-            None => self.respond_404(req, &url),
+            Ok(Some(Found::File(file))) => self.serve_file(req, &file, 200),
+            Ok(Some(Found::Slash(location))) => self.redirect(req, &url, &location),
+            Ok(None) => self.respond_404(req, &url),
+            Err(error) => self.failed(req, &url, &error),
         }
     }
 
@@ -235,10 +266,12 @@ impl Handler {
     fn serve_file(&self, req: Request, path: &Path, status: u16) {
         let mime = Mime::of(path);
         let read = self.route.lock().read(path);
-        let Ok(mut body) = read else {
-            self.ui.request(500, &path.display().to_string());
-            let _ = req.respond(Response::empty(500));
-            return;
+        let mut body = match read {
+            Ok(body) => body,
+            Err(error) => {
+                self.failed(req, &path.display().to_string(), &error);
+                return;
+            }
         };
         if self.live.is_some() && mime.html() {
             body.extend_from_slice(Live::SCRIPT.as_bytes());
@@ -250,24 +283,22 @@ impl Handler {
         let _ = req.respond(response);
     }
 
+    /// Answer 500 and say why on the terminal, where the author is looking.
+    fn failed(&self, req: Request, url: &str, error: &crate::error::BaudelaireErrorKind) {
+        self.ui.request(500, url);
+        self.ui.fail(error);
+        let _ = req.respond(Response::empty(500));
+    }
+
     /// Respond with the site's own not-found page when it emits one (the same
     /// file a static host serves for unmatched URLs), else an empty 404.
     fn respond_404(&self, req: Request, url: &str) {
         self.ui.request(404, url);
-        let found = {
-            let route = self.route.lock();
-            let root = Root::open(&route.dist).ok();
-            let scoped = route
-                .scope(url)
-                .map(|code| Path::new(code).join(Config::NOT_FOUND));
-            scoped
-                .into_iter()
-                .chain([PathBuf::from(Config::NOT_FOUND)])
-                .find_map(|candidate| Route::within(root.as_ref()?, &candidate))
-        };
+        let found = self.route.lock().missing(url);
         match found {
-            Some(page) => self.serve_file(req, &page, 404),
-            None => {
+            Err(error) => self.failed(req, url, &error),
+            Ok(Some(page)) => self.serve_file(req, &page, 404),
+            Ok(None) => {
                 let _ = req.respond(Response::empty(404));
             }
         }
@@ -381,12 +412,12 @@ mod tests {
             ("/posts/a/?x=1", "posts/a/index.html"),
         ] {
             assert_eq!(
-                route.resolve(url),
+                route.resolve(url).unwrap(),
                 Some(Found::File(expected.into())),
                 "{url}"
             );
         }
-        assert_eq!(route.resolve("/nowhere/"), None);
+        assert_eq!(route.resolve("/nowhere/").unwrap(), None);
     }
 
     /// Served at `/posts/a`, the page's `./clip.mp4` would resolve against
@@ -396,14 +427,14 @@ mod tests {
         let (_tmp, mut route) = served();
         for (url, location) in [("/posts/a", "/posts/a/"), ("/posts/a?x=1", "/posts/a/?x=1")] {
             assert_eq!(
-                route.resolve(url),
+                route.resolve(url).unwrap(),
                 Some(Found::Slash(location.to_owned())),
                 "{url}"
             );
         }
         route.base = "/docs".to_owned();
         assert_eq!(
-            route.resolve("/docs"),
+            route.resolve("/docs").unwrap(),
             Some(Found::Slash("/docs/".to_owned()))
         );
     }
@@ -439,14 +470,14 @@ mod tests {
         let (_tmp, mut route) = served();
         route.base = "/docs".to_owned();
         assert_eq!(
-            route.resolve("/docs/posts/a/"),
+            route.resolve("/docs/posts/a/").unwrap(),
             Some(Found::File("posts/a/index.html".into()))
         );
         assert_eq!(
-            route.resolve("/docs/"),
+            route.resolve("/docs/").unwrap(),
             Some(Found::File("index.html".into()))
         );
-        assert_eq!(route.resolve("/docsposts/a/"), None);
+        assert_eq!(route.resolve("/docsposts/a/").unwrap(), None);
         route.langs = vec!["fr".to_owned()];
         assert_eq!(route.scope("/docs/fr/x/"), Some("fr"));
         assert_eq!(route.scope("/docsfr/x/"), None);
@@ -466,7 +497,11 @@ mod tests {
             "/....//secret.txt",
             "/posts/a/../../../secret.txt",
         ] {
-            assert_eq!(route.resolve(url), None, "{url} escaped the served root");
+            assert_eq!(
+                route.resolve(url).unwrap(),
+                None,
+                "{url} escaped the served root"
+            );
         }
     }
 
@@ -476,11 +511,11 @@ mod tests {
         let (tmp, route) = served();
         std::os::unix::fs::symlink(tmp.path().join("secret.txt"), route.dist.join("leak.txt"))
             .expect("symlink");
-        assert_eq!(route.resolve("/leak.txt"), None);
+        assert_eq!(route.resolve("/leak.txt").unwrap(), None);
 
         std::os::unix::fs::symlink("index.html", route.dist.join("alias.html")).expect("symlink");
         assert_eq!(
-            route.resolve("/alias.html"),
+            route.resolve("/alias.html").unwrap(),
             Some(Found::File("index.html".into()))
         );
     }
@@ -488,7 +523,7 @@ mod tests {
     #[test]
     fn a_directory_is_not_served_as_a_file() {
         let (_tmp, route) = served();
-        assert_eq!(route.resolve("/posts"), None);
+        assert_eq!(route.resolve("/posts").unwrap(), None);
     }
 
     #[test]
@@ -496,7 +531,7 @@ mod tests {
         let (_tmp, mut route) = served();
         route.base = "/docs".to_owned();
         assert_eq!(
-            route.resolve("/docs/posts/a/"),
+            route.resolve("/docs/posts/a/").unwrap(),
             Some(Found::File("posts/a/index.html".into()))
         );
     }

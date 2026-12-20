@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 
 use super::route::At;
 use crate::config::Config;
-use crate::error::Result;
+use crate::error::{FsError, Op, Result};
 
 /// Opens a source location in the author's editor, for a preview alt-click.
 /// Exists only when `serve { editor .. }` names a command; nothing is guessed
@@ -27,13 +27,18 @@ impl Open {
     /// Endpoint the injected client posts a location to.
     pub(super) const ENDPOINT: &'static str = open_endpoint!();
 
-    pub(super) fn new(config: &Config) -> Option<Self> {
+    pub(super) fn new(config: &Config) -> Result<Option<Self>> {
+        if config.serve.editor.is_empty() {
+            return Ok(None);
+        }
         let root = config.root.clone();
-        (!config.serve.editor.is_empty()).then(|| Self {
-            home: std::path::absolute(&root).unwrap_or_else(|_| root.clone()),
-            root: crate::fs::canonicalize(&root).unwrap_or(root),
+        let home =
+            std::path::absolute(&root).map_err(|e| FsError::new(Op::Canonicalize, &root, e))?;
+        Ok(Some(Self {
+            home,
+            root: crate::fs::canonicalize(&root)?,
             command: config.serve.editor.clone(),
-        })
+        }))
     }
 
     /// Run the editor at `at`, once the file it names is confirmed to be one of
@@ -41,6 +46,7 @@ impl Open {
     pub(super) fn at(&self, at: &At<'_>) -> Result<(), Unopenable> {
         let path = self
             .resolve(at.file)
+            .map_err(Unopenable::Lookup)?
             .ok_or_else(|| Unopenable::Outside(at.file.to_owned()))?;
         let mut words = self.substituted(&path.display().to_string(), at);
         let program = words.remove(0);
@@ -56,7 +62,9 @@ impl Open {
                 source,
             })?;
         std::thread::spawn(move || {
-            let _ = child.wait();
+            if let Err(error) = child.wait() {
+                tracing::debug!("the editor could not be waited for: {error}");
+            }
         });
         Ok(())
     }
@@ -66,10 +74,14 @@ impl Open {
     ///
     /// The containment check runs on canonical paths, so a symlink cannot lead
     /// out; what is returned is the same file without the canonical spelling.
-    fn resolve(&self, file: &str) -> Option<PathBuf> {
-        let real = crate::fs::canonicalize(self.root.join(file)).ok()?;
-        let inside = real.strip_prefix(&self.root).ok()?;
-        crate::fs::is_file(&real).then(|| self.home.join(inside))
+    fn resolve(&self, file: &str) -> std::result::Result<Option<PathBuf>, FsError> {
+        let Some(real) = crate::fs::present(crate::fs::canonicalize(self.root.join(file)))? else {
+            return Ok(None);
+        };
+        let Ok(inside) = real.strip_prefix(&self.root) else {
+            return Ok(None);
+        };
+        Ok(crate::fs::is_file(&real).then(|| self.home.join(inside)))
     }
 
     /// The command with `{file}`, `{line}` and `{column}` filled in, per word,
@@ -101,6 +113,8 @@ pub(super) enum Unopenable {
     Malformed(String),
     #[error("{0} is not a file in this project")]
     Outside(String),
+    #[error("could not look the file up: {0}")]
+    Lookup(FsError),
     #[error("could not run {program}: {source}")]
     Spawn {
         program: String,
@@ -117,14 +131,14 @@ impl Unopenable {
             Self::Unconfigured => 501,
             Self::Unaddressed | Self::Malformed(_) => 400,
             Self::Outside(_) => 404,
-            Self::Spawn { .. } => 500,
+            Self::Spawn { .. } | Self::Lookup(_) => 500,
         }
     }
 
     /// What to do about it, when there is something to do.
     fn help(&self) -> Option<&'static str> {
         match self {
-            Self::Foreign => None,
+            Self::Foreign | Self::Lookup(_) => None,
             Self::Unconfigured => Some(
                 "add `serve { editor \"code\" \"--goto\" \"{file}:{line}:{column}\" }` to config.kdl",
             ),
@@ -177,7 +191,7 @@ mod tests {
         let link = tmp.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
 
-        let found = open(&link, &link).resolve("content/a.typ");
+        let found = open(&link, &link).resolve("content/a.typ").unwrap();
 
         assert_eq!(found, Some(link.join("content/a.typ")));
     }
@@ -191,6 +205,9 @@ mod tests {
         crate::fs::write(outside.join("secret.typ"), "x").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
 
-        assert_eq!(open(&root, &root).resolve("escape/secret.typ"), None);
+        assert_eq!(
+            open(&root, &root).resolve("escape/secret.typ").unwrap(),
+            None
+        );
     }
 }

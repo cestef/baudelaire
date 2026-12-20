@@ -30,6 +30,7 @@ pub mod lint;
 pub mod markdown;
 pub mod output;
 pub mod remote;
+pub mod rollback;
 pub mod scaffold;
 pub mod schema;
 pub mod serialize;
@@ -193,6 +194,10 @@ pub enum BaudelaireErrorKind {
     #[error(transparent)]
     #[diagnostic(transparent)]
     Serialize(#[from] crate::error::SerializeError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Unrestored(#[from] crate::error::rollback::Unrestored),
 
     #[error(transparent)]
     #[diagnostic(transparent)]

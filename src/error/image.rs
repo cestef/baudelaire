@@ -29,12 +29,27 @@ pub enum ImageError {
         #[source]
         source: typst::diag::FileError,
     },
+
+    #[error("{} could not be read", Code(.path))]
+    #[diagnostic(code(baudelaire::image::unreadable))]
+    Unreadable {
+        path: String,
+        #[source]
+        source: crate::error::FsError,
+    },
 }
 
 impl ImageError {
     pub fn escaping(path: &str) -> Self {
         Self::Escaping {
             path: path.to_owned(),
+        }
+    }
+
+    pub fn unreadable(path: &str, source: crate::error::FsError) -> Self {
+        Self::Unreadable {
+            path: path.to_owned(),
+            source,
         }
     }
 

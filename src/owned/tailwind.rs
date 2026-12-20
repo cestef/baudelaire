@@ -24,7 +24,7 @@ impl TailwindSheet {
         if !tailwind.preflight {
             utilities.preflight = Preflight::None;
         }
-        let sources = Self::sources(config);
+        let sources = Self::sources(config)?;
         Ok(encre_css::generate(
             sources.iter().map(String::as_str),
             &utilities,
@@ -48,30 +48,41 @@ impl TailwindSheet {
     }
 
     /// The text every scanned file holds, skipping the ones that are not UTF-8
-    /// rather than failing the build.
-    fn sources(config: &Config) -> Vec<String> {
-        Self::scanned(config)
-            .iter()
-            .flat_map(|path| Self::read(path, config))
-            .collect()
+    /// or are gone rather than failing the build.
+    fn sources(config: &Config) -> Result<Vec<String>> {
+        let mut found = Vec::new();
+        for path in Self::scanned(config) {
+            found.extend(Self::read(&path, config)?);
+        }
+        Ok(found)
     }
 
     /// The files one `scan` entry names: itself, if it is a file, and otherwise
-    /// everything under it.
-    fn read(path: &Path, config: &Config) -> Vec<String> {
-        if crate::fs::is_file(path) {
-            return fs::read_to_string(path).ok().into_iter().collect();
+    /// everything under it. A missing entry names nothing.
+    fn read(path: &Path, config: &Config) -> Result<Vec<String>> {
+        if fs::is_file(path) {
+            return Ok(Self::utf8(fs::read_to_string(path))?.into_iter().collect());
         }
-        let Ok(root) = fs::Root::open(path) else {
-            return Vec::new();
+        let Some(root) = fs::present(fs::Root::open(path))? else {
+            return Ok(Vec::new());
         };
-        root.beneath()
-            .files()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|file| Self::wanted(file, config))
-            .filter_map(|file| root.read_to_string(file).ok())
-            .collect()
+        let mut found = Vec::new();
+        for file in root.beneath().files()? {
+            if Self::wanted(&file, config) {
+                found.extend(Self::utf8(root.read_to_string(file))?);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The text of a read, `None` for a file that is gone or is not UTF-8.
+    fn utf8(
+        read: std::result::Result<String, crate::error::FsError>,
+    ) -> std::result::Result<Option<String>, crate::error::FsError> {
+        match read {
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Ok(None),
+            other => fs::present(other),
+        }
     }
 
     /// Whether a file found by walking a named tree is read: everything when

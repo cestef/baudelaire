@@ -245,13 +245,13 @@ impl Cache {
         ui: &Ui,
     ) -> Result<Self> {
         let manifest = dir.join(MANIFEST);
-        let prev = crate::fs::read(&manifest).map_or_else(
-            |_| Manifest::default(),
+        let prev = crate::fs::present(crate::fs::read(&manifest))?.map_or_else(
+            Manifest::default,
             |bytes| match serde_json::from_slice(&bytes) {
                 Ok(prev) => prev,
                 Err(e) => {
                     ui.warn(ManifestUnreadable {
-                        path: manifest,
+                        path: manifest.clone(),
                         source: e,
                     });
                     Manifest::default()
@@ -576,8 +576,7 @@ impl Cache {
         let json = serde_json::to_vec_pretty(&self.next)
             .map_err(|e| SerializeError::new(Artifact::Cache, e))?;
         Objects::atomic(&self.dir.join(MANIFEST), json.as_slice())?;
-        self.objects.prune(&self.live());
-        Ok(())
+        self.objects.prune(&self.live())
     }
 
     /// The blobs the next manifest still references; everything else in the

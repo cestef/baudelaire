@@ -91,6 +91,22 @@ impl Root {
         self.run(Op::Remove, rel, |dir| dir.remove_dir(rel))
     }
 
+    /// Remove the directory at `rel` unless something is still inside it or it
+    /// is a link: both leave the tree as asked, anything else is a failure.
+    pub fn remove_empty_dir(&self, rel: impl AsRef<Path>) -> Outcome<()> {
+        match self.remove_dir(rel) {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(())
+            }
+            other => other,
+        }
+    }
+
     pub fn remove_dir_all(&self, rel: impl AsRef<Path>) -> Outcome<()> {
         let rel = rel.as_ref();
         self.run(Op::Remove, rel, |dir| dir.remove_dir_all(rel))

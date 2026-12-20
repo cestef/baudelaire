@@ -4,7 +4,7 @@ use super::{Root, Tree};
 use crate::error::Result;
 
 /// A predicate over directories (relative to the root) a walk must not enter.
-type Skip<'a> = Box<dyn Fn(&Path) -> bool + 'a>;
+type Skip<'a> = Box<dyn Fn(&Path) -> Result<bool> + 'a>;
 
 /// A recursive walk of everything beneath a [`Root`], yielding paths relative to
 /// it so the caller reads through the same handle the walk used.
@@ -31,9 +31,9 @@ impl Root {
 
 impl<'a> Beneath<'a> {
     /// Do not enter directories for which `skip` holds; they are absent from
-    /// the result entirely, contents included.
+    /// the result entirely, contents included. A predicate that fails fails the walk.
     #[must_use]
-    pub fn skipping(mut self, skip: impl Fn(&Path) -> bool + 'a) -> Self {
+    pub fn skipping(mut self, skip: impl Fn(&Path) -> Result<bool> + 'a) -> Self {
         self.skip = Some(Box::new(skip));
         self
     }
@@ -61,7 +61,9 @@ impl<'a> Beneath<'a> {
                     return Err(error.into());
                 }
                 Ok(meta) if meta.is_dir() => {
-                    if self.skip.as_ref().is_some_and(|skip| skip(&path)) {
+                    if let Some(skip) = &self.skip
+                        && skip(&path)?
+                    {
                         continue;
                     }
                     let real = self.root.canonicalize(&path)?;

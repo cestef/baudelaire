@@ -58,16 +58,27 @@ impl Lock {
 
     /// `None` for a theme nothing installed, which every reader treats as
     /// "every file is the author's".
-    pub fn read(root: &Root) -> Option<Self> {
-        serde_json::from_slice(&root.read(Self::FILE).ok()?).ok()
+    pub fn read(root: &Root) -> Result<Option<Self>> {
+        let bytes = crate::fs::present(root.read(Self::FILE)).map_err(ThemeError::confined)?;
+        Ok(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
     }
 
     /// The copy at `dir` and the record it holds, `None` for a directory with
     /// neither.
-    pub fn at(dir: &Path) -> Option<(Root, Self)> {
-        let root = Root::open(dir).ok()?;
-        let lock = Self::read(&root)?;
-        Some((root, lock))
+    pub fn at(dir: &Path) -> Result<Option<(Root, Self)>> {
+        let opened = match Root::open(dir) {
+            Ok(root) => root,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(ThemeError::confined(error)),
+        };
+        Ok(Self::read(&opened)?.map(|lock| (opened, lock)))
     }
 
     /// A record with no origin was written when the only source was the binary,
@@ -80,30 +91,30 @@ impl Lock {
 
     /// What each file the record claims is now, judged against the disk alone
     /// so that reporting on a copy never fetches anything.
-    pub fn state(&self, root: &Root) -> Vec<Tracked> {
-        let mut tracked: Vec<Tracked> = self
-            .files
-            .iter()
-            .map(|(rel, digest)| {
-                let Some(inside) = Contained::new(rel) else {
-                    return Tracked {
-                        rel: PathBuf::from(rel),
-                        state: State::Foreign,
-                    };
-                };
-                Tracked {
-                    rel: inside.path().to_owned(),
-                    state: match root.read(inside.path()) {
-                        Err(error) if error.escaped() => State::Foreign,
-                        Err(_) => State::Gone,
-                        Ok(bytes) if Hash::of_bytes(&bytes).hex() == *digest => State::Pristine,
-                        Ok(_) => State::Edited,
-                    },
-                }
-            })
-            .collect();
+    pub fn state(&self, root: &Root) -> Result<Vec<Tracked>> {
+        let mut tracked = Vec::new();
+        for (rel, digest) in &self.files {
+            let Some(inside) = Contained::new(rel) else {
+                tracked.push(Tracked {
+                    rel: PathBuf::from(rel),
+                    state: State::Foreign,
+                });
+                continue;
+            };
+            let state = match root.read(inside.path()) {
+                Err(error) if error.escaped() => State::Foreign,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => State::Gone,
+                Err(error) => return Err(ThemeError::confined(error)),
+                Ok(bytes) if Hash::of_bytes(&bytes).hex() == *digest => State::Pristine,
+                Ok(_) => State::Edited,
+            };
+            tracked.push(Tracked {
+                rel: inside.path().to_owned(),
+                state,
+            });
+        }
         tracked.sort_by(|a, b| a.rel.cmp(&b.rel));
-        tracked
+        Ok(tracked)
     }
 
     fn claims(&self, rel: &Path) -> bool {
@@ -117,11 +128,16 @@ impl Lock {
     /// kept your edits can still be finished with `--force` later.
     pub fn uninstall(dir: &Path, force: bool) -> Result<Vec<Tracked>> {
         let not_installed = || ThemeError::not_installed(&dir.display().to_string());
-        let root = Root::open(dir).map_err(|_| not_installed())?;
-        let Some(lock) = Self::read(&root) else {
+        let root = match Root::open(dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(not_installed().into());
+            }
+            other => other.map_err(ThemeError::confined)?,
+        };
+        let Some(lock) = Self::read(&root)? else {
             return Err(ThemeError::not_installed(&root.path().display().to_string()).into());
         };
-        let tracked = lock.state(&root);
+        let tracked = lock.state(&root)?;
         let mut kept = false;
         for file in &tracked {
             let remove = match file.state {
@@ -151,7 +167,7 @@ impl Lock {
     /// neither the link nor what it points at.
     fn prune(root: &Root, dir: &Path) -> Result<()> {
         for sub in &root.beneath().tree()?.dirs {
-            Self::settled(root.remove_dir(sub))?;
+            root.remove_empty_dir(sub).map_err(ThemeError::confined)?;
         }
         let Some(name) = dir.file_name() else {
             return Ok(());
@@ -160,37 +176,20 @@ impl Lock {
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        Self::settled(Root::open(parent)?.remove_dir(name))
-    }
-
-    /// A removal refused because something is still inside, or because the
-    /// entry is a link, leaves the tree as asked; anything else is a failure.
-    fn settled(removal: std::result::Result<(), crate::error::FsError>) -> Result<()> {
-        match removal {
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                Ok(())
-            }
-            other => other.map_err(ThemeError::confined),
-        }
+        Root::open(parent)?
+            .remove_empty_dir(name)
+            .map_err(ThemeError::confined)
     }
 
     /// The files an installed copy holds, whatever its record claims, for a
     /// report on a theme this binary cannot fetch.
-    pub fn present(root: &Root) -> BTreeSet<PathBuf> {
-        root.beneath()
-            .files()
-            .map(|files| {
-                files
-                    .into_iter()
-                    .filter(|rel| rel != Path::new(Self::FILE))
-                    .collect()
-            })
-            .unwrap_or_default()
+    pub fn present(root: &Root) -> Result<BTreeSet<PathBuf>> {
+        Ok(root
+            .beneath()
+            .files()?
+            .into_iter()
+            .filter(|rel| rel != Path::new(Self::FILE))
+            .collect())
     }
 }
 
@@ -215,7 +214,7 @@ impl Fetched {
     /// [`Lock`] still calls ours; `force` replaces the edited ones too, and a
     /// copy with no lock is entirely yours.
     pub fn update(&self, root: &Root, force: bool) -> Result<Vec<Tracked>> {
-        let tracked = self.state(root, Lock::read(root).as_ref());
+        let tracked = self.state(root, Lock::read(root)?.as_ref())?;
         let mut written = Vec::new();
         for file in &tracked {
             let Some(contents) = self.files.get(&file.rel) else {
@@ -240,17 +239,17 @@ impl Fetched {
     ///
     /// A copy with no record is entirely the author's, so every file of it
     /// reads as edited.
-    pub fn state(&self, root: &Root, lock: Option<&Lock>) -> Vec<Tracked> {
+    pub fn state(&self, root: &Root, lock: Option<&Lock>) -> Result<Vec<Tracked>> {
         let Some(lock) = lock else {
-            return self
+            return Ok(self
                 .paths()
                 .map(|rel| Tracked {
                     rel: rel.to_path_buf(),
                     state: State::Edited,
                 })
-                .collect();
+                .collect());
         };
-        let mut tracked = lock.state(root);
+        let mut tracked = lock.state(root)?;
         tracked.extend(
             self.paths()
                 .filter(|rel| !lock.claims(rel))
@@ -264,7 +263,7 @@ impl Fetched {
                 }),
         );
         tracked.sort_by(|a, b| a.rel.cmp(&b.rel));
-        tracked
+        Ok(tracked)
     }
 
     /// Record the files a run just wrote as ours, digesting the bytes that were
@@ -273,7 +272,7 @@ impl Fetched {
     /// Digesting the disk would claim a file kept *because* it was edited, and
     /// the next `update` would overwrite the author's work as `Pristine`.
     fn claim(&self, root: &Root, written: &[PathBuf]) -> Result<()> {
-        let previous = Lock::read(root).filter(|lock| lock.theme == self.name);
+        let previous = Lock::read(root)?.filter(|lock| lock.theme == self.name);
         if written.is_empty() && previous.is_none() {
             return Ok(());
         }
@@ -431,13 +430,14 @@ mod tests {
         age(&dir, rel, OLD, Some("0.0.9"));
 
         assert_eq!(theme.install(&at(&dir)).expect("second add").len(), 0);
-        let lock = Lock::read(&at(&dir)).expect("lock");
+        let lock = Lock::read(&at(&dir)).expect("read").expect("lock");
         assert_eq!(
             lock.baudelaire, "0.0.9",
             "a run that wrote nothing restamped"
         );
         assert!(
             lock.state(&at(&dir))
+                .expect("state")
                 .iter()
                 .any(|file| file.rel == *rel && file.state == State::Pristine),
             "an untouched older file read as the author's"
@@ -466,11 +466,11 @@ mod tests {
         let dir = tmp.path().join("albatros");
         albatros().install(&at(&dir)).expect("install");
 
-        let mut lock = Lock::read(&at(&dir)).expect("lock");
+        let mut lock = Lock::read(&at(&dir)).expect("read").expect("lock");
         lock.origin = None;
         write(&dir, &lock);
 
-        let origin = Lock::read(&at(&dir)).expect("lock").origin();
+        let origin = Lock::read(&at(&dir)).expect("read").expect("lock").origin();
         assert_eq!(
             origin,
             crate::theme::Origin::Bundled {
@@ -491,16 +491,17 @@ mod tests {
 
         let dir = tmp.path().join("albatros");
         albatros().install(&at(&dir)).expect("install");
-        let mut lock = Lock::read(&at(&dir)).expect("lock");
+        let mut lock = Lock::read(&at(&dir)).expect("read").expect("lock");
         lock.files.insert(
             "../secret".to_owned(),
             crate::graph::Hash::of_bytes(THEIRS).hex(),
         );
         write(&dir, &lock);
 
-        let lock = Lock::read(&at(&dir)).expect("lock");
+        let lock = Lock::read(&at(&dir)).expect("read").expect("lock");
         assert!(
             lock.state(&at(&dir))
+                .expect("state")
                 .iter()
                 .any(|file| file.rel == *"../secret" && file.state == State::Foreign),
             "a climbing path is judged without reading it"
@@ -513,7 +514,7 @@ mod tests {
     /// What an earlier baudelaire's install leaves behind.
     fn age(dir: &std::path::Path, rel: &str, contents: &[u8], version: Option<&str>) {
         crate::fs::write(dir.join(rel), contents).expect("age");
-        let mut lock = Lock::read(&at(dir)).expect("lock");
+        let mut lock = Lock::read(&at(dir)).expect("read").expect("lock");
         lock.files
             .insert(rel.to_owned(), crate::graph::Hash::of_bytes(contents).hex());
         if let Some(version) = version {

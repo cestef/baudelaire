@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use typst_html::{HtmlDocument, attr, tag};
 
 use crate::config::Config;
-use crate::error::ImageError;
+use crate::error::{FsError, ImageError};
 use crate::fs::Contained;
 use crate::graph::AssetName;
 #[cfg(feature = "images")]
@@ -86,7 +86,15 @@ impl Transform for Externalize {
                 };
                 let url = image.url(config);
                 if !image.widths.is_empty() {
-                    variants.insert(url.clone(), image.candidates(config));
+                    match image.candidates(config) {
+                        Ok(found) => {
+                            variants.insert(url.clone(), found);
+                        }
+                        Err(why) => {
+                            failed.push(ImageError::unreadable(vpath, why));
+                            return None;
+                        }
+                    }
                 }
                 refs.push(image);
                 Some(url)
@@ -139,15 +147,18 @@ impl ImageRef {
                 .path()
                 .to_string_lossy()
                 .into_owned(),
-            widths: Self::widths(&source, config),
+            widths: Self::widths(&source, config)
+                .map_err(|why| ImageError::unreadable(vpath, why))?,
             source,
         })
     }
 
-    /// The pixel size of the image at `source`, read from the file's header.
+    /// The pixel size of the image at `source`, read from the file's header,
+    /// or `None` for a file that is gone or is not a raster this build reads.
     #[cfg(feature = "images")]
-    fn dimensions(source: &Path) -> Option<(u32, u32)> {
-        ImageFormat::dimensions(std::io::BufReader::new(crate::fs::open(source).ok()?))
+    fn dimensions(source: &Path) -> Result<Option<(u32, u32)>, FsError> {
+        Ok(crate::fs::present(crate::fs::open(source))?
+            .and_then(|file| ImageFormat::dimensions(std::io::BufReader::new(file))))
     }
 
     /// The widths a `srcset` for this image can offer: the configured ones
@@ -155,22 +166,26 @@ impl ImageRef {
     /// decoding it. Empty when the site asks for no variants or the file is not
     /// a raster this build can read.
     #[cfg(feature = "images")]
-    fn widths(source: &Path, config: &Config) -> Vec<u32> {
+    fn widths(source: &Path, config: &Config) -> Result<Vec<u32>, FsError> {
         let responsive = &config.assets.images.responsive;
         if !responsive.enabled {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let Some((width, _)) = Self::dimensions(source) else {
-            return Vec::new();
+        let Some((width, _)) = Self::dimensions(source)? else {
+            return Ok(Vec::new());
         };
-        responsive.applicable(width)
+        Ok(responsive.applicable(width))
     }
 
     /// No encoder, no variants: a slim build copies rasters through, and a
     /// `srcset` naming files it will not cut is a page of dead candidates.
     #[cfg(not(feature = "images"))]
-    fn widths(_source: &Path, _config: &Config) -> Vec<u32> {
-        Vec::new()
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the signature mirrors the `images`-on one"
+    )]
+    fn widths(_source: &Path, _config: &Config) -> Result<Vec<u32>, FsError> {
+        Ok(Vec::new())
     }
 
     fn url(&self, config: &Config) -> String {
@@ -180,34 +195,38 @@ impl ImageRef {
     /// This image's `srcset` candidates: one per width, plus the source itself
     /// as the largest. Named through [`Self::variant`], the one rule the copy
     /// pass also names by, because the page is served before the bytes are cut.
-    fn candidates(&self, config: &Config) -> Vec<Candidate> {
-        self.widths
+    fn candidates(&self, config: &Config) -> Result<Vec<Candidate>, FsError> {
+        Ok(self
+            .widths
             .iter()
             .map(|&width| Candidate {
                 url: config.asset_url(Path::new(&Self::variant(&self.name, width))),
                 width,
             })
-            .chain(self.source_candidate(config))
-            .collect()
+            .chain(self.source_candidate(config)?)
+            .collect())
     }
 
     /// The source itself as the largest candidate, with the intrinsic width a
     /// browser needs to choose between it and the downscales.
     #[cfg(feature = "images")]
-    fn source_candidate(&self, config: &Config) -> Option<Candidate> {
-        let (width, _) = Self::dimensions(&self.source)?;
-        Some(Candidate {
+    fn source_candidate(&self, config: &Config) -> Result<Option<Candidate>, FsError> {
+        Ok(Self::dimensions(&self.source)?.map(|(width, _)| Candidate {
             url: self.url(config),
             width,
-        })
+        }))
     }
 
     /// With no encoder there are no variants to be the largest of.
     #[cfg(not(feature = "images"))]
     // The signature mirrors the `images`-on one.
     #[allow(clippy::unused_self)]
-    fn source_candidate(&self, _config: &Config) -> Option<Candidate> {
-        None
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the signature mirrors the `images`-on one"
+    )]
+    fn source_candidate(&self, _config: &Config) -> Result<Option<Candidate>, FsError> {
+        Ok(None)
     }
 
     /// The served name of one width variant: `photo-480.png`, or
@@ -245,6 +264,7 @@ mod tests {
         assert_eq!(image.url(&config), "/assets/gallery/cover.png");
         let urls: Vec<String> = image
             .candidates(&config)
+            .unwrap()
             .into_iter()
             .map(|candidate| candidate.url)
             .collect();
@@ -267,6 +287,9 @@ mod tests {
         };
 
         assert_eq!(image.url(&config), "/assets/pic.png");
-        assert_eq!(image.candidates(&config)[0].url, "/assets/pic-30.png");
+        assert_eq!(
+            image.candidates(&config).unwrap()[0].url,
+            "/assets/pic-30.png"
+        );
     }
 }

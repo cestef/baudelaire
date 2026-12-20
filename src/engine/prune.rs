@@ -34,7 +34,7 @@ impl Prune {
             .into_iter()
             .filter_map(|path| Self::within(&dist, path))
             .map(|rel| Self::resolved(&dist, &rel))
-            .collect();
+            .collect::<Result<_>>()?;
         let spared = keep
             .iter()
             .map(|pattern| {
@@ -55,25 +55,29 @@ impl Prune {
     /// still-populated one simply errors and is ignored). Returns the number
     /// of files removed.
     pub fn run(&self, keep: &[PathBuf]) -> Result<usize> {
-        if !self.owns(Path::new("")) {
+        if !self.owns(Path::new(""))? {
             return Ok(0);
         }
         let keep: BTreeSet<PathBuf> = keep
             .iter()
             .filter_map(|path| Self::within(&self.dist, path))
             .map(|rel| Self::resolved(&self.dist, &rel))
-            .collect();
-        let tree = self.dist.beneath().skipping(|dir| !self.owns(dir)).tree()?;
+            .collect::<Result<_>>()?;
+        let tree = self
+            .dist
+            .beneath()
+            .skipping(|dir| Ok(!self.owns(dir)?))
+            .tree()?;
         let mut removed = 0;
         for file in &tree.files {
-            if keep.contains(&Self::resolved(&self.dist, file)) || self.spared(file) {
+            if keep.contains(&Self::resolved(&self.dist, file)?) || self.spared(file) {
                 continue;
             }
             self.dist.remove_file(file)?;
             removed += 1;
         }
         for dir in &tree.dirs {
-            let _ = self.dist.remove_dir(dir);
+            self.dist.remove_empty_dir(dir)?;
         }
         Ok(removed)
     }
@@ -93,8 +97,14 @@ impl Prune {
 
     /// `rel` with its symlinks resolved inside `dist`, or as written when it
     /// resolves to nothing: the one spelling a file has however a link names it.
-    fn resolved(dist: &Root, rel: &Path) -> PathBuf {
-        dist.canonicalize(rel).unwrap_or_else(|_| rel.to_path_buf())
+    fn resolved(dist: &Root, rel: &Path) -> Result<PathBuf> {
+        match dist.canonicalize(rel) {
+            Ok(resolved) => Ok(resolved),
+            Err(error) if error.escaped() || error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(rel.to_path_buf())
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Whether `prune { keep }` claims this file, matched on its path relative
@@ -106,9 +116,9 @@ impl Prune {
 
     /// Whether the sweep may enter `dir`, a path relative to `dist`: it sits
     /// outside every protected subtree, links followed.
-    fn owns(&self, dir: &Path) -> bool {
-        let resolved = Self::resolved(&self.dist, dir);
-        !self.protected.iter().any(|p| resolved.starts_with(p))
+    fn owns(&self, dir: &Path) -> Result<bool> {
+        let resolved = Self::resolved(&self.dist, dir)?;
+        Ok(!self.protected.iter().any(|p| resolved.starts_with(p)))
     }
 }
 

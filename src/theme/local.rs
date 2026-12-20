@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::install::Lock;
 use super::source::{Fetched, Fetching, Origin, Source};
 use crate::error::{Result, ThemeError};
-use crate::fs::Root;
+use crate::fs::{self, Root};
 
 /// A directory read as a theme.
 pub struct Local;
@@ -30,10 +30,11 @@ impl Local {
         about: Option<String>,
         origin: Origin,
     ) -> Result<Fetched> {
-        let root = Root::open(dir).map_err(|_| ThemeError::missing(&dir.display().to_string()))?;
+        let root = fs::present(Root::open(dir))?
+            .ok_or_else(|| ThemeError::missing(&dir.display().to_string()))?;
         let files: BTreeMap<PathBuf, Vec<u8>> = root
             .beneath()
-            .skipping(|dir| dir.file_name().is_some_and(|name| name == ".git"))
+            .skipping(|dir| Ok(dir.file_name().is_some_and(|name| name == ".git")))
             .files()?
             .into_iter()
             .filter(|rel| rel != Path::new(Lock::FILE))

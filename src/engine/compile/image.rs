@@ -139,7 +139,7 @@ impl<'a> Images<'a> {
 
         let source = fs::read(&image.source)?;
         let key = self.memo.key(&source, Path::new(&image.name));
-        if let Some((Some(primary), variants)) = self.memo.get(&key) {
+        if let Some((Some(primary), variants)) = self.memo.get(&key)? {
             let cut = variants
                 .into_iter()
                 .filter_map(|variant| Some((variant.width, variant.bytes?)))
@@ -164,7 +164,7 @@ impl<'a> Images<'a> {
                     bytes: Some(bytes.clone()),
                 })
                 .collect::<Vec<_>>(),
-        );
+        )?;
         Ok((primary, cut))
     }
 

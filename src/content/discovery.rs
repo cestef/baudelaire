@@ -69,7 +69,7 @@ impl<'a> Discovery<'a> {
             return Ok(Vec::new());
         }
         let tracked = project.tracked();
-        let cache = DiscoveryCache::load(config, project, &tracked);
+        let cache = DiscoveryCache::load(config, project, &tracked)?;
         let collections = Self::new(config, project).run(&cache)?;
         cache.save()?;
         Ok(collections)

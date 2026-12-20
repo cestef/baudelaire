@@ -263,7 +263,7 @@ pub fn load_page(
     use baudelaire::content::{DiscoveryCache, Page};
     let project = project(cfg);
     let tracked = project.tracked();
-    let cache = DiscoveryCache::load(cfg, &project, &tracked);
+    let cache = DiscoveryCache::load(cfg, &project, &tracked)?;
     Page::load(collection, path, cfg, &project, &cache)
 }
 

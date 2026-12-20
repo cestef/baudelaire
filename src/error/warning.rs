@@ -311,6 +311,7 @@ pub struct HostKeyLearned {
 
 /// `strict #false` accepting a key nothing could be compared against, which
 /// otherwise reads like an ordinary connection.
+#[cfg(feature = "ssh")]
 #[derive(thiserror::Error, miette::Diagnostic, Debug)]
 #[error("could not check the host key for {}, and `strict #false` accepted {}", Code(.host), Code(.fingerprint))]
 #[diagnostic(
@@ -321,6 +322,24 @@ pub struct HostKeyLearned {
 pub struct HostKeyUnverified {
     pub host: String,
     pub fingerprint: String,
+    #[source]
+    pub cause: Option<russh::keys::Error>,
+}
+
+/// A key trusted on first use that could not be written down, so the next deploy
+/// will trust it on first use again.
+#[cfg(feature = "ssh")]
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("could not record the host key for {}", Code(.host))]
+#[diagnostic(
+    code(baudelaire::deploy::ssh::host_key_unsaved),
+    severity(warning),
+    help("make `~/.ssh/known_hosts` writable, or add the key by hand")
+)]
+pub struct HostKeyUnsaved {
+    pub host: String,
+    #[source]
+    pub cause: russh::keys::Error,
 }
 
 #[derive(thiserror::Error, miette::Diagnostic, Debug)]
@@ -398,6 +417,21 @@ pub struct ManifestUnreadable {
     pub path: PathBuf,
     #[source]
     pub source: serde_json::Error,
+}
+
+/// A cache that could not be written after the output it speeds up was already
+/// correct, so the run goes on and the next one redoes the work.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("could not save the {what}; the next run starts without it")]
+#[diagnostic(
+    code(baudelaire::cache::unsaved),
+    severity(warning),
+    help("this run's output is complete; fix the cause or point `cache {{ dir }}` elsewhere")
+)]
+pub struct CacheUnsaved {
+    pub what: super::Artifact,
+    #[source]
+    pub source: BaudelaireErrorKind,
 }
 
 /// A page whose content branches on its own backlinks moves the graph every

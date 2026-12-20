@@ -13,8 +13,8 @@ use owo_colors::OwoColorize;
 use crate::atproto::{AtUri, Blob, Did, Repo, Rkey, Session};
 use crate::config::StandardConfig;
 use crate::error::announce::Stage;
-use crate::error::warning::{DidUnpinned, PlaintextEndpoint, Undated};
-use crate::error::{AnnounceError, Result};
+use crate::error::warning::{CacheUnsaved, DidUnpinned, PlaintextEndpoint, Undated};
+use crate::error::{AnnounceError, Artifact, Result};
 use crate::mime::Mime;
 use crate::ui::Ui;
 
@@ -107,13 +107,19 @@ impl Standard {
     fn stopped(
         &self,
         cache: &SkipCache,
+        ui: &Ui,
         stage: Stage,
-        done: usize,
-        total: usize,
+        progress: (usize, usize),
         at: &str,
         why: AnnounceError,
     ) -> crate::error::BaudelaireErrorKind {
-        let _ = cache.save(self.name());
+        if let Err(source) = cache.save(self.name()) {
+            ui.warn(CacheUnsaved {
+                what: Artifact::AnnounceCache,
+                source,
+            });
+        }
+        let (done, total) = progress;
         AnnounceError::interrupted(stage, done, total, at, why).into()
     }
 
@@ -154,7 +160,7 @@ impl Standard {
         publication: &AtUri,
         ui: &Ui,
     ) -> Result<()> {
-        let mut cache = SkipCache::load(self.name());
+        let mut cache = SkipCache::load(self.name())?;
         let remote: BTreeSet<String> = target
             .repo()
             .list_rkeys(DOCUMENT)?
@@ -187,9 +193,9 @@ impl Standard {
                 if let Err(why) = session.put_record(DOCUMENT, &rkey, &record) {
                     return Err(self.stopped(
                         &cache,
+                        ui,
                         Stage::Send,
-                        sent + unchanged,
-                        dated,
+                        (sent + unchanged, dated),
                         &doc.path,
                         why,
                     ));
@@ -205,7 +211,14 @@ impl Standard {
             if let Some(session) = target.writer()
                 && let Err(why) = session.delete_record(DOCUMENT, &Rkey::parsed(rkey))
             {
-                return Err(self.stopped(&cache, Stage::Remove, removed, stale.len(), rkey, why));
+                return Err(self.stopped(
+                    &cache,
+                    ui,
+                    Stage::Remove,
+                    (removed, stale.len()),
+                    rkey,
+                    why,
+                ));
             }
             removed += 1;
         }

@@ -28,6 +28,7 @@ use crate::config::{Config, Slashed};
 #[cfg(feature = "js")]
 use crate::content::Page;
 use crate::error::Result;
+use crate::error::rollback::{Step, Unrestored};
 use crate::fs;
 use crate::graph::AssetName;
 use rayon::prelude::*;
@@ -177,15 +178,17 @@ impl<'a> Assets<'a> {
             }
             return Ok(());
         }
-        let _ = dist.remove_dir_all(&aside);
+        fs::present(dist.remove_dir_all(&aside))?;
         if dist.exists(served) {
             dist.rename(served, &dist, &aside)?;
         }
-        if let Err(e) = dist.rename(&staged, &dist, served) {
-            let _ = dist.rename(&aside, &dist, served);
-            return Err(e.into());
+        if let Err(cause) = dist.rename(&staged, &dist, served) {
+            return Err(match dist.rename(&aside, &dist, served) {
+                Ok(()) => cause.into(),
+                Err(undo) => Unrestored::new(Step::PublishAssets, cause, undo).into(),
+            });
         }
-        let _ = dist.remove_dir_all(&aside);
+        fs::present(dist.remove_dir_all(&aside))?;
         Ok(())
     }
 
@@ -421,7 +424,12 @@ impl<'a> Assets<'a> {
         } else {
             None
         };
-        if let Some((primary, variants)) = key.as_ref().and_then(|key| self.memo.get(key)) {
+        if let Some((primary, variants)) = key
+            .as_ref()
+            .map(|key| self.memo.get(key))
+            .transpose()?
+            .flatten()
+        {
             return Ok(Render {
                 rel,
                 served,
@@ -433,7 +441,7 @@ impl<'a> Assets<'a> {
         let Produced { bytes, map } = handler.render(source, map, ctx)?;
         let variants = handler.variants(source, ctx)?;
         if let Some(key) = &key {
-            self.memo.put(key, bytes.as_deref(), &variants);
+            self.memo.put(key, bytes.as_deref(), &variants)?;
         }
         Ok(Render {
             rel,

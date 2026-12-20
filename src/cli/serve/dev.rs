@@ -114,7 +114,7 @@ impl<'a> Dev<'a> {
         }
 
         let level = self.ui.level();
-        let route = Arc::new(Mutex::new(Route::new(&self.config, bound)));
+        let route = Arc::new(Mutex::new(Route::new(&self.config, bound)?));
         if let Some(watching) = watching {
             let live = Live::default();
             Handler::new(Arc::clone(&route), Some(live.clone()), level).spawn(server);
@@ -203,7 +203,7 @@ impl<'a> Dev<'a> {
             if !reloaded {
                 return Ok(());
             }
-            *route.lock() = Route::new(&self.config, bound);
+            *route.lock() = Route::new(&self.config, bound)?;
             watching = self.establish()?;
         }
     }

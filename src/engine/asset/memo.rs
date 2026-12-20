@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Config;
+use crate::error::{Artifact, Result, SerializeError};
 use crate::graph::{Hash, Renderer};
 
 use super::Variant;
@@ -33,6 +34,9 @@ struct Derived {
     width: u32,
     blob: Option<Hash>,
 }
+
+/// A memo hit: the primary output and the variants.
+pub(in crate::engine) type Stored = (Option<Vec<u8>>, Vec<Variant>);
 
 /// The processed-asset memo.
 pub(in crate::engine) struct Memo {
@@ -58,68 +62,81 @@ impl Memo {
     }
 
     /// The stored outputs for `key`, when every blob it names is still present.
-    pub(in crate::engine) fn get(&self, key: &Hash) -> Option<(Option<Vec<u8>>, Vec<Variant>)> {
+    ///
+    /// A missing or torn entry is a miss; an entry that cannot be read for any
+    /// other reason is an error.
+    pub(in crate::engine) fn get(&self, key: &Hash) -> Result<Option<Stored>> {
         if !self.enabled {
-            return None;
+            return Ok(None);
         }
-        let json = crate::fs::read(self.entry(key)).ok()?;
-        let rendered: Rendered = serde_json::from_slice(&json).ok()?;
+        let Some(json) = crate::fs::present(crate::fs::read(self.entry(key)))? else {
+            return Ok(None);
+        };
+        let Ok(rendered) = serde_json::from_slice::<Rendered>(&json) else {
+            return Ok(None);
+        };
         let primary = match rendered.primary {
-            Some(blob) => Some(self.blob(&blob)?),
+            Some(blob) => match self.blob(&blob)? {
+                Some(bytes) => Some(bytes),
+                None => return Ok(None),
+            },
             None => None,
         };
-        let variants = rendered
-            .variants
-            .into_iter()
-            .map(|derived| {
-                let bytes = match derived.blob {
-                    Some(blob) => Some(self.blob(&blob)?),
-                    None => None,
-                };
-                Some(Variant {
-                    rel: derived.rel,
-                    width: derived.width,
-                    bytes,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some((primary, variants))
+        let mut variants = Vec::new();
+        for derived in rendered.variants {
+            let bytes = match derived.blob {
+                Some(blob) => match self.blob(&blob)? {
+                    Some(bytes) => Some(bytes),
+                    None => return Ok(None),
+                },
+                None => None,
+            };
+            variants.push(Variant {
+                rel: derived.rel,
+                width: derived.width,
+                bytes,
+            });
+        }
+        Ok(Some((primary, variants)))
     }
 
-    /// Record what `key` rendered to. Best-effort: a cache that cannot be
-    /// written costs the next build the same work, nothing worse.
+    /// Record what `key` rendered to.
     ///
     /// A blob is staged and renamed, and a file whose bytes do not hash to its
     /// own name is rewritten rather than kept: an interrupted write is a miss
     /// once, not a key that misses forever.
-    pub(in crate::engine) fn put(&self, key: &Hash, primary: Option<&[u8]>, variants: &[Variant]) {
+    pub(in crate::engine) fn put(
+        &self,
+        key: &Hash,
+        primary: Option<&[u8]>,
+        variants: &[Variant],
+    ) -> Result<()> {
         if !self.enabled {
-            return;
+            return Ok(());
         }
-        let store = |bytes: &[u8]| {
+        let store = |bytes: &[u8]| -> Result<Hash> {
             let hash = Hash::of_bytes(bytes);
-            let path = self.object(&hash);
-            if self.blob(&hash).is_none() {
-                let _ = crate::fs::write_atomic(&path, bytes);
+            if self.blob(&hash)?.is_none() {
+                crate::fs::write_atomic(self.object(&hash), bytes)?;
             }
-            hash
+            Ok(hash)
         };
         let rendered = Rendered {
-            primary: primary.map(store),
+            primary: primary.map(store).transpose()?,
             variants: variants
                 .iter()
-                .map(|variant| Derived {
-                    rel: variant.rel.clone(),
-                    width: variant.width,
-                    blob: variant.bytes.as_deref().map(store),
+                .map(|variant| {
+                    Ok(Derived {
+                        rel: variant.rel.clone(),
+                        width: variant.width,
+                        blob: variant.bytes.as_deref().map(store).transpose()?,
+                    })
                 })
-                .collect(),
+                .collect::<Result<_>>()?,
         };
-        let Ok(json) = serde_json::to_vec(&rendered) else {
-            return;
-        };
-        let _ = crate::fs::create_dir_all(&self.dir);
-        let _ = crate::fs::write(self.entry(key), json);
+        let json =
+            serde_json::to_vec(&rendered).map_err(|e| SerializeError::new(Artifact::Cache, e))?;
+        Ok(crate::fs::write_all(self.entry(key), json)?)
     }
 
     fn entry(&self, key: &Hash) -> PathBuf {
@@ -135,9 +152,9 @@ impl Memo {
 
     /// A blob's bytes, verified against the name that claims their hash so a
     /// torn write is a miss rather than a corrupt asset.
-    fn blob(&self, hash: &Hash) -> Option<Vec<u8>> {
-        let bytes = crate::fs::read(self.object(hash)).ok()?;
-        (Hash::of_bytes(&bytes) == *hash).then_some(bytes)
+    fn blob(&self, hash: &Hash) -> Result<Option<Vec<u8>>> {
+        let bytes = crate::fs::present(crate::fs::read(self.object(hash)))?;
+        Ok(bytes.filter(|bytes| Hash::of_bytes(bytes) == *hash))
     }
 }
 
@@ -154,6 +171,28 @@ mod tests {
         Memo::new(&config)
     }
 
+    #[test]
+    fn an_absent_entry_is_a_silent_miss() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let memo = memo(tmp.path());
+
+        assert!(
+            memo.get(&Hash::of(&"never-stored"))
+                .expect("a miss")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_read_is_an_error() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let memo = memo(tmp.path());
+        let key = Hash::of(&"unreadable");
+        crate::fs::create_dir_all(memo.entry(&key)).expect("a directory where the entry goes");
+
+        assert!(memo.get(&key).is_err());
+    }
+
     /// A blob is content-addressed, so a torn one is a permanent miss unless
     /// the write that finds it replaces it: `put` used to skip any path that
     /// merely existed.
@@ -162,19 +201,26 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let memo = memo(tmp.path());
         let key = Hash::of(&"a-key");
-        memo.put(&key, Some(b"rendered"), &[]);
+        memo.put(&key, Some(b"rendered"), &[]).expect("put");
         assert_eq!(
-            memo.get(&key).expect("stored").0.as_deref(),
+            memo.get(&key).expect("read").expect("stored").0.as_deref(),
             Some(b"rendered".as_slice())
         );
 
         let blob = memo.object(&Hash::of_bytes(b"rendered"));
         crate::fs::write(&blob, b"tor").expect("truncate");
-        assert!(memo.get(&key).is_none(), "a torn blob reads as a miss");
+        assert!(
+            memo.get(&key).expect("read").is_none(),
+            "a torn blob reads as a miss"
+        );
 
-        memo.put(&key, Some(b"rendered"), &[]);
+        memo.put(&key, Some(b"rendered"), &[]).expect("put");
         assert_eq!(
-            memo.get(&key).expect("rewritten").0.as_deref(),
+            memo.get(&key)
+                .expect("read")
+                .expect("rewritten")
+                .0
+                .as_deref(),
             Some(b"rendered".as_slice()),
             "the next build repaired it"
         );

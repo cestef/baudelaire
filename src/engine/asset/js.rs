@@ -152,8 +152,8 @@ impl Js {
     /// project root, not the bundler's `cwd`, which is the asset directory.
     fn tsconfig(root: &Path, path: &Path) -> Result<TsConfig> {
         let full = root.join(path);
-        fs::canonicalize(&full).map_or_else(
-            |_| Err(AssetError::tsconfig(path.display()).into()),
+        fs::present(fs::canonicalize(&full))?.map_or_else(
+            || Err(AssetError::tsconfig(path.display()).into()),
             |full| Ok(TsConfig::Manual(fs::plain(full))),
         )
     }

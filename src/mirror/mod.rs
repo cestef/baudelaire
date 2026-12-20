@@ -272,7 +272,11 @@ mod tests {
         let config = project(root.path());
         Mirror::new(&config).install().expect("install");
 
-        for package in Mirrored::new(&config).expect("clock").packages() {
+        for package in Mirrored::new(&config)
+            .expect("clock")
+            .packages()
+            .expect("packages")
+        {
             let file = root
                 .path()
                 .join(package.specifier().trim_start_matches('/'));

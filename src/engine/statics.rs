@@ -96,16 +96,17 @@ impl Static {
     fn place(&self, from: &Root, src: &Path, rel: &Path, out: &mut Copied) -> Result<()> {
         out.paths.push(self.dist.display(rel));
         let dst = self.destination(rel);
-        if Self::current(from, src, &self.dist, &dst) {
+        if Self::current(from, src, &self.dist, &dst)? {
             return Ok(());
         }
         if let Some(parent) = dst.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             self.dist.create_dir_all(parent)?;
         }
         from.copy(src, &self.dist, &dst)?;
-        self.stamp(from, src, &dst);
+        let meta = from.metadata(src)?;
+        self.stamp(&meta, &dst)?;
         out.count += 1;
-        out.bytes += from.metadata(src).map_or(0, |meta| meta.len());
+        out.bytes += meta.len();
         Ok(())
     }
 
@@ -121,26 +122,24 @@ impl Static {
     /// Whether `dst` in `into` already holds `src` verbatim: same size and the
     /// *same* mtime, which [`Static::stamp`] gave it when it was copied.
     /// Equality, not "no older": a same-size edit can leave the destination
-    /// newer. Any error means copy.
-    fn current(from: &Root, src: &Path, into: &Root, dst: &Path) -> bool {
-        let (Ok(s), Ok(d)) = (from.metadata(src), into.metadata(dst)) else {
-            return false;
+    /// newer. A missing destination, or a platform without mtimes, means copy.
+    fn current(from: &Root, src: &Path, into: &Root, dst: &Path) -> Result<bool> {
+        let Some(d) = crate::fs::present(into.metadata(dst))? else {
+            return Ok(false);
         };
-        s.len() == d.len() && matches!((s.modified(), d.modified()), (Ok(sm), Ok(dm)) if sm == dm)
+        let s = from.metadata(src)?;
+        Ok(s.len() == d.len()
+            && matches!((s.modified(), d.modified()), (Ok(sm), Ok(dm)) if sm == dm))
     }
 
     /// Give `dst` the source's mtime, so [`Static::current`] can compare the two
-    /// directly; a copy keeps permissions but not timestamps. Best-effort: a
-    /// filesystem that refuses it costs a re-copy next build.
-    fn stamp(&self, from: &Root, src: &Path, dst: &Path) {
-        let Some(modified) = from
-            .metadata(src)
-            .ok()
-            .and_then(|meta| meta.modified().ok())
-        else {
-            return;
+    /// directly; a copy keeps permissions but not timestamps. A platform
+    /// without mtimes has nothing to give.
+    fn stamp(&self, source: &cap_std::fs::Metadata, dst: &Path) -> Result<()> {
+        let Ok(modified) = source.modified() else {
+            return Ok(());
         };
-        let _ = self.dist.set_modified(dst, modified.into_std());
+        Ok(self.dist.set_modified(dst, modified.into_std())?)
     }
 }
 
@@ -175,12 +174,7 @@ mod tests {
             + Duration::from_mins(1);
         dst.set_modified("CNAME", newer).unwrap();
 
-        assert!(!Static::current(
-            &src,
-            "CNAME".as_ref(),
-            &dst,
-            "CNAME".as_ref()
-        ));
+        assert!(!Static::current(&src, "CNAME".as_ref(), &dst, "CNAME".as_ref()).unwrap());
     }
 
     #[test]
@@ -195,21 +189,12 @@ mod tests {
             assets: ("assets".into(), ".assets.staging".into()),
         };
 
-        seed.stamp(&src, "CNAME".as_ref(), "CNAME".as_ref());
-        assert!(Static::current(
-            &src,
-            "CNAME".as_ref(),
-            &dst,
-            "CNAME".as_ref()
-        ));
+        seed.stamp(&src.metadata("CNAME").unwrap(), "CNAME".as_ref())
+            .unwrap();
+        assert!(Static::current(&src, "CNAME".as_ref(), &dst, "CNAME".as_ref()).unwrap());
 
         src.write("CNAME", b"b.example.com").unwrap();
-        assert!(!Static::current(
-            &src,
-            "CNAME".as_ref(),
-            &dst,
-            "CNAME".as_ref()
-        ));
+        assert!(!Static::current(&src, "CNAME".as_ref(), &dst, "CNAME".as_ref()).unwrap());
     }
 
     #[test]
@@ -217,12 +202,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (src, dst) = roots(&tmp);
         src.write("robots.txt", b"x").unwrap();
-        assert!(!Static::current(
-            &src,
-            "robots.txt".as_ref(),
-            &dst,
-            "absent.txt".as_ref()
-        ));
+        assert!(
+            !Static::current(&src, "robots.txt".as_ref(), &dst, "absent.txt".as_ref()).unwrap()
+        );
     }
 
     #[test]

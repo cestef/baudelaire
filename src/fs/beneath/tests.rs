@@ -30,7 +30,7 @@ fn skipped_subtrees_are_absent() {
 
     let tree = root
         .beneath()
-        .skipping(|dir: &Path| dir.ends_with("skip"))
+        .skipping(|dir: &Path| Ok(dir.ends_with("skip")))
         .tree()
         .unwrap();
 

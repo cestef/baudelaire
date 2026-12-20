@@ -17,7 +17,8 @@ use super::hosts::{Checked, Client, Verdict};
 use crate::config::SshConfig;
 use crate::deploy::{Inventory, Listed};
 use crate::error::deploy::Step;
-use crate::error::warning::{HostKeyAccepted, HostKeyLearned, HostKeyUnverified};
+use crate::error::rollback::{Step as RollbackStep, Unrestored};
+use crate::error::warning::{HostKeyAccepted, HostKeyLearned, HostKeyUnsaved, HostKeyUnverified};
 use crate::error::{DeployError, Result};
 use crate::remote::Options;
 use crate::ui::Ui;
@@ -102,10 +103,18 @@ impl Session {
         let Some(checked) = checked else { return };
         match checked.verdict {
             Verdict::Trusted => return,
-            Verdict::Learned => ui.warn(HostKeyLearned {
-                host: config.host.clone(),
-                fingerprint: checked.fingerprint,
-            }),
+            Verdict::Learned => {
+                ui.warn(HostKeyLearned {
+                    host: config.host.clone(),
+                    fingerprint: checked.fingerprint,
+                });
+                if let Some(cause) = checked.cause {
+                    ui.warn(HostKeyUnsaved {
+                        host: config.host.clone(),
+                        cause,
+                    });
+                }
+            }
             Verdict::Changed => ui.warn(HostKeyAccepted {
                 host: config.host.clone(),
                 entry: DeployError::entry(&config.host, config.port),
@@ -113,6 +122,7 @@ impl Session {
             Verdict::Unverifiable => ui.warn(HostKeyUnverified {
                 host: config.host.clone(),
                 fingerprint: checked.fingerprint,
+                cause: checked.cause,
             }),
         }
         ui.flush();
@@ -144,12 +154,25 @@ impl Session {
     pub async fn upload(&self, rel: &str, body: &[u8]) -> Result<()> {
         let path = self.remote.path(rel);
         let staging = format!("{path}.{}.staging", std::process::id());
-        self.mkdirs(&path).await;
+        self.mkdirs(&path).await?;
         self.write(&staging, body).await?;
-        let _ = self.sftp.remove_file(&path).await;
-        if let Err(e) = self.sftp.rename(&staging, &path).await {
-            let _ = self.sftp.remove_file(&staging).await;
-            return Err(DeployError::transfer(Step::Upload, e).into());
+        if self.exists(&path).await? {
+            self.sftp
+                .remove_file(&path)
+                .await
+                .map_err(|e| DeployError::transfer(Step::Delete, e))?;
+        }
+        if let Err(cause) = self.sftp.rename(&staging, &path).await {
+            let cause = DeployError::transfer(Step::Upload, cause);
+            return Err(match self.sftp.remove_file(&staging).await {
+                Ok(()) => cause.into(),
+                Err(undo) => Unrestored::new(
+                    RollbackStep::UploadFile,
+                    cause,
+                    DeployError::transfer(Step::Delete, undo),
+                )
+                .into(),
+            });
         }
         Ok(())
     }
@@ -181,12 +204,12 @@ impl Session {
         Ok(())
     }
 
-    /// A failed teardown is not worth surfacing.
-    pub async fn close(self) {
-        let _ = self
-            .handle
+    pub async fn close(self) -> Result<()> {
+        self.handle
             .disconnect(Disconnect::ByApplication, "", "")
-            .await;
+            .await
+            .map_err(|e| DeployError::transfer(Step::Close, e))?;
+        Ok(())
     }
 
     /// Run `command` over an exec channel and collect its stdout and the status
@@ -230,20 +253,34 @@ impl Session {
         Ok((String::from_utf8_lossy(&out).into_owned(), status))
     }
 
-    /// Ensure every ancestor directory of `path` exists, ignoring the
-    /// already-exists error each existing level returns.
-    async fn mkdirs(&self, path: &str) {
+    /// Whether the remote `path` exists, failing when the host cannot say.
+    async fn exists(&self, path: &str) -> Result<bool> {
+        Ok(self
+            .sftp
+            .try_exists(path)
+            .await
+            .map_err(|e| DeployError::transfer(Step::Upload, e))?)
+    }
+
+    /// Ensure every ancestor directory of `path` exists: SFTP reports an
+    /// existing directory as a plain failure, so each level is looked up first.
+    async fn mkdirs(&self, path: &str) -> Result<()> {
         let Some((dir, _)) = path.rsplit_once('/') else {
-            return;
+            return Ok(());
         };
         let mut prefix = String::new();
         for segment in dir.split('/') {
             prefix.push_str(segment);
             prefix.push('/');
-            if !segment.is_empty() {
-                let _ = self.sftp.create_dir(prefix.trim_end_matches('/')).await;
+            let level = prefix.trim_end_matches('/');
+            if !segment.is_empty() && !self.exists(level).await? {
+                self.sftp
+                    .create_dir(level)
+                    .await
+                    .map_err(|e| DeployError::transfer(Step::Upload, e))?;
             }
         }
+        Ok(())
     }
 }
 

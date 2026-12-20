@@ -20,6 +20,16 @@ pub fn is_dir(path: impl AsRef<Path>) -> bool {
     path.as_ref().is_dir()
 }
 
+/// `None` when `result` failed because the path is not there, the one outcome a
+/// cache or optional file expects; any other failure stays an error.
+pub fn present<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn read_to_string(path: impl AsRef<Path>) -> Result<String> {
     let path = path.as_ref();
     std::fs::read_to_string(path).map_err(|e| FsError::new(Op::Read, path, e))
@@ -135,6 +145,22 @@ mod tests {
         assert_eq!(names, ["a.typ", "b.typ", "c.typ"]);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn present_tells_an_absent_path_from_a_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(
+            super::present(super::read(tmp.path().join("absent")))
+                .unwrap()
+                .is_none()
+        );
+        assert!(super::present(super::read(tmp.path())).is_err());
+        super::write(tmp.path().join("here"), "x").unwrap();
+        assert_eq!(
+            super::present(super::read(tmp.path().join("here"))).unwrap(),
+            Some(b"x".to_vec())
+        );
     }
 
     #[test]

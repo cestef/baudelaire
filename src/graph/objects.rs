@@ -30,19 +30,22 @@ impl Objects {
         }
     }
 
-    /// The blob's contents, or `None` when it is absent or does not match the
-    /// address that names it.
+    /// The blob's contents, or `None` when it is absent, unreadable, or does
+    /// not match the address that names it.
     ///
-    /// A mismatch is remembered so the next [`Objects::write`] overwrites the
-    /// file: it is still referenced and its path exists, so nothing else would
-    /// ever rewrite it.
+    /// Anything but absent is remembered so the next [`Objects::write`]
+    /// overwrites the file: it is still referenced and its path exists, so
+    /// nothing else would ever rewrite it, and a file that cannot be written
+    /// either fails that write loudly.
     pub(super) fn read(&mut self, blob: &Hash) -> Option<String> {
-        let html = crate::fs::read_to_string(self.path(blob)).ok()?;
-        if Hash::of_bytes(html.as_bytes()) != *blob {
-            self.corrupt.insert(*blob);
-            return None;
+        match crate::fs::present(crate::fs::read_to_string(self.path(blob))) {
+            Ok(None) => None,
+            Ok(Some(html)) if Hash::of_bytes(html.as_bytes()) == *blob => Some(html),
+            Ok(Some(_)) | Err(_) => {
+                self.corrupt.insert(*blob);
+                None
+            }
         }
-        Some(html)
     }
 
     /// Write every blob that is not already stored, in parallel; two pages
@@ -65,27 +68,22 @@ impl Objects {
         })
     }
 
-    /// Remove object files not in `live`. Best-effort: the cache is
-    /// regenerable, so a housekeeping failure never fails a build.
-    pub(super) fn prune(&self, live: &HashSet<Hash>) {
+    /// Remove object files not in `live`.
+    pub(super) fn prune(&self, live: &HashSet<Hash>) -> Result<()> {
         let live: HashSet<String> = live.iter().map(Hash::hex).collect();
-        let Ok(shards) = crate::fs::read_dir(self.root.join(Hash::OBJECTS)) else {
-            return;
-        };
-        for shard in shards {
-            let Ok(blobs) = crate::fs::read_dir(&shard) else {
-                continue;
-            };
-            for blob in blobs {
+        let shards = crate::fs::present(crate::fs::read_dir(self.root.join(Hash::OBJECTS)))?;
+        for shard in shards.into_iter().flatten() {
+            for blob in crate::fs::read_dir(&shard)? {
                 let referenced = blob
                     .file_name()
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| live.contains(name));
                 if !referenced {
-                    let _ = crate::fs::remove_file(&blob);
+                    crate::fs::remove_file(&blob)?;
                 }
             }
         }
+        Ok(())
     }
 
     /// Write `bytes` to `path` via a temporary sibling and a rename, so a

@@ -11,9 +11,8 @@ use wax::{Glob, Program};
 
 use super::Compiled;
 use crate::config::{Config, ExternalConfig};
-use crate::error::fs::FsError;
-use crate::error::warning::{Unreachable, UnreachableLinks};
-use crate::error::{ContentError, Dead, DeadLinks, Op, Result};
+use crate::error::warning::{CacheUnsaved, Unreachable, UnreachableLinks};
+use crate::error::{Artifact, ContentError, Dead, DeadLinks, Result, SerializeError};
 use crate::ui::Ui;
 
 pub(in crate::engine) struct External;
@@ -33,7 +32,7 @@ impl External {
             return Ok(());
         }
 
-        let mut verified = Verified::load(site.config);
+        let mut verified = Verified::load(site.config)?;
         let stale: Vec<&str> = targets
             .keys()
             .copied()
@@ -87,7 +86,12 @@ impl External {
             }
         }
         verified.retain(targets.keys().copied());
-        verified.save(site.config);
+        if let Err(source) = verified.save(site.config) {
+            ui.warn(CacheUnsaved {
+                what: Artifact::LinkRecord,
+                source,
+            });
+        }
 
         if !unreachable.is_empty() {
             ui.warn(UnreachableLinks::from(unreachable));
@@ -216,14 +220,14 @@ impl Verified {
             .join("seen.json")
     }
 
-    /// Load the previous run's record. Unreadable or corrupt is not an error:
-    /// the worst case is re-checking every link, which is what a first run does
-    /// anyway.
-    fn load(config: &Config) -> Self {
-        crate::fs::read_to_string(Self::path(config))
-            .ok()
+    /// Load the previous run's record. A missing or corrupt one is empty: the
+    /// worst case is re-checking every link, which is what a first run does
+    /// anyway. One that cannot be read is an error.
+    fn load(config: &Config) -> Result<Self> {
+        let text = crate::fs::present(crate::fs::read_to_string(Self::path(config)))?;
+        Ok(text
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     /// Whether `url` was verified recently enough to skip, *and* answered
@@ -260,17 +264,11 @@ impl Verified {
         self.0.retain(|url, _| named.contains(url.as_str()));
     }
 
-    /// Persist the record, best-effort: failing to write a cache must not fail
-    /// a check that otherwise passed.
-    fn save(&self, config: &Config) {
-        let path = Self::path(config);
-        let written = serde_json::to_vec(self)
-            .map_err(std::io::Error::other)
-            .map_err(|e| FsError::new(Op::Write, &path, e))
-            .and_then(|json| crate::fs::write_all(&path, json));
-        if let Err(e) = written {
-            tracing::debug!(path = %path.display(), "link record not saved: {e}");
-        }
+    /// Persist the record.
+    fn save(&self, config: &Config) -> Result<()> {
+        let json =
+            serde_json::to_vec(self).map_err(|e| SerializeError::new(Artifact::LinkRecord, e))?;
+        Ok(crate::fs::write_all(Self::path(config), json)?)
     }
 }
 

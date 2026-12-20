@@ -89,11 +89,8 @@ impl Backend<Dist> for Ssh {
             session: self.connect(&runtime, opts, ui)?,
             config: &self.config,
         };
-        let result = dist.reconcile(&sftp, self.config.delete, opts, ui);
-        if result.is_ok() {
-            sftp.close();
-        }
-        result
+        dist.reconcile(&sftp, self.config.delete, opts, ui)?;
+        sftp.close()
     }
 }
 
@@ -106,8 +103,8 @@ struct Sftp<'a> {
 }
 
 impl Sftp<'_> {
-    fn close(self) {
-        self.runtime.block_on(self.session.close());
+    fn close(self) -> Result<()> {
+        self.runtime.block_on(self.session.close())
     }
 }
 

@@ -43,6 +43,7 @@ use crate::engine::hook::Hooks;
 use crate::engine::links::Graph;
 use crate::engine::pass::{Pass, Rendered, Reused};
 use crate::engine::statics::{Copied, Static};
+use crate::error::rollback::{Step, Unrestored};
 use crate::error::warning::{BacklinksUnstable, FeatureMissing, SettingInert};
 use crate::error::{BaudelaireErrorKind, BuildFailed, ConfigError, Result, TypstSourceDiagnostic};
 use crate::fs;
@@ -133,22 +134,25 @@ impl Engine {
     /// would otherwise upload as a duplicate copy of the assets.
     pub fn build(&self, ui: &Ui) -> Result<Stats> {
         self.project.refresh();
-        let built = self.run(ui);
-        if built.is_err() {
-            self.discard(&[self.config.asset_staging_name()]);
+        match self.run(ui) {
+            Err(cause) => match self.discard(&[self.config.asset_staging_name()]) {
+                Ok(()) => Err(cause),
+                Err(undo) => Err(Unrestored::new(Step::Build, cause, undo).into()),
+            },
+            built => built,
         }
-        built
     }
 
     /// Remove the named trees under `dist`: scratch, so one that is not there,
     /// or a `dist` that is not either, is already clean.
-    fn discard(&self, trees: &[String]) {
-        let Ok(dist) = fs::Root::open(&self.config.paths.dist) else {
-            return;
+    fn discard(&self, trees: &[String]) -> Result<()> {
+        let Some(dist) = fs::present(fs::Root::open(&self.config.paths.dist))? else {
+            return Ok(());
         };
         for tree in trees {
-            let _ = dist.remove_dir_all(tree);
+            fs::present(dist.remove_dir_all(tree))?;
         }
+        Ok(())
     }
 
     /// Whether this engine may build again: its world holds build metadata
@@ -249,7 +253,7 @@ impl Engine {
             .map(|(_, dir)| crate::fs::canonical(dir));
         let mut dirs: Vec<PathBuf> = files
             .filter_map(|file| file.parent().map(std::path::Path::to_path_buf))
-            .map(|dir| crate::fs::canonicalize(&dir).unwrap_or(dir))
+            .map(crate::fs::canonical)
             .filter(|dir| !watched.iter().any(|root| dir.starts_with(root)))
             .collect();
         dirs.sort();
@@ -264,7 +268,7 @@ impl Engine {
         self.discard(&[
             self.config.asset_staging_name(),
             self.config.asset_replaced_name(),
-        ]);
+        ])?;
         let statics = seed.copy()?;
         debug!(
             count = statics.count,
@@ -320,7 +324,7 @@ impl Engine {
             table.write(root)?;
         }
         crate::world::module::Mirrored::new(&self.config)?
-            .memory()
+            .memory()?
             .write(root)?;
         #[cfg(feature = "js")]
         crate::engine::asset::Declarations::of(&self.config)?.write(root)?;

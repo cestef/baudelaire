@@ -66,13 +66,13 @@ impl Mirrored {
     }
 
     /// Every module, in the order the registry holds them.
-    pub fn packages(&self) -> Vec<Package> {
+    pub fn packages(&self) -> crate::error::Result<Vec<Package>> {
         self.modules.entrypoints.iter().map(Self::package).collect()
     }
 
     /// The in-memory modules alone, which is what a build writes: the
     /// file-backed tables are written by the build itself, at the same path.
-    pub fn memory(&self) -> Vec<Package> {
+    pub fn memory(&self) -> crate::error::Result<Vec<Package>> {
         self.modules
             .entrypoints
             .iter()
@@ -81,25 +81,26 @@ impl Mirrored {
             .collect()
     }
 
-    fn package((name, entrypoint): (&&'static str, &Entrypoint)) -> Package {
-        let (source, empty) = Self::source(name, entrypoint);
-        Package {
+    fn package((name, entrypoint): (&&'static str, &Entrypoint)) -> crate::error::Result<Package> {
+        let (source, empty) = Self::source(name, entrypoint)?;
+        Ok(Package {
             name,
             empty,
             source,
-        }
+        })
     }
 
     /// A module's source, and whether it is the empty stand-in, which is what a
     /// project that has never been built has instead of the table a build
     /// writes.
-    fn source(name: &'static str, entrypoint: &Entrypoint) -> (String, bool) {
-        match entrypoint {
+    fn source(name: &'static str, entrypoint: &Entrypoint) -> crate::error::Result<(String, bool)> {
+        Ok(match entrypoint {
             Entrypoint::Memory(bytes) => (String::from_utf8_lossy(bytes).into_owned(), false),
-            Entrypoint::File(path) => crate::fs::read_to_string(path).map_or_else(
-                |_| (super::Table::empty(name).source(), true),
-                |source| (source, false),
-            ),
-        }
+            Entrypoint::File(path) => crate::fs::present(crate::fs::read_to_string(path))?
+                .map_or_else(
+                    || (super::Table::empty(name).source(), true),
+                    |source| (source, false),
+                ),
+        })
     }
 }

@@ -8,6 +8,7 @@ use typst_html::{HtmlDocument, tag};
 
 use crate::config::Config;
 use crate::digest::Base64;
+use crate::error::BaudelaireErrorKind;
 use crate::fs::Contained;
 use crate::mime::Mime;
 
@@ -45,6 +46,7 @@ impl Transform for Embed {
             }
             element.assets(|value| inliner.inline(value));
         });
+        cx.found.invalid.extend(inliner.failed);
         cx.found.assets.extend(inliner.probed);
         cx.found.read.extend(inliner.inlined);
     }
@@ -62,6 +64,8 @@ struct Inliner<'a> {
     /// The map entries this page's embedded references consulted.
     probed: AssetDeps,
     inlined: Vec<PathBuf>,
+    /// The reads that failed for a reason other than the file being absent.
+    failed: Vec<BaudelaireErrorKind>,
 }
 
 impl<'a> Inliner<'a> {
@@ -69,6 +73,7 @@ impl<'a> Inliner<'a> {
         Self {
             probed: AssetDeps::new(),
             inlined: Vec::new(),
+            failed: Vec::new(),
             dst: config.asset_staging(),
             prefix: format!("/{}/", config.asset_name()),
             assets,
@@ -92,7 +97,13 @@ impl<'a> Inliner<'a> {
         }
         let path = Contained::new(rest)?.under(&self.dst);
         self.inlined.push(path.clone());
-        let bytes = crate::fs::read(&path).ok()?;
+        let bytes = match crate::fs::present(crate::fs::read(&path)) {
+            Ok(bytes) => bytes?,
+            Err(failure) => {
+                self.failed.push(failure.into());
+                return None;
+            }
+        };
         Some(format!(
             "data:{};base64,{}",
             Mime::of(&path),
