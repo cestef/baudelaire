@@ -1,6 +1,6 @@
 # Capability-based filesystem access
 
-Status: accepted, being built (issue #10). Milestones 1 and 2 are done.
+Status: accepted, being built (issue #10). Milestones 1, 2 and 3 are done.
 
 ## Threat model
 
@@ -192,9 +192,44 @@ lookups, russh's key load (site-owned), and every subprocess. Each is listed in
    theme part (`static/`, `assets/`, `theme.kdl`) that links out of the theme is
    still read as absent rather than refused, as the existing test and docs say.
    Entity `pages` and `data` sources are admitted by their config keys.
-3. **Asset pipeline.** `Confine` narrows to the allow-list and reads through the
-   roots; grass's `read` confined; rolldown's `load` returns the source; the
-   tsconfig is always pinned; `image_dimensions` and encre-css take bytes.
+3. **Asset pipeline** (done). `Confine` (`engine/asset/confine.rs`) places a path a
+   compiler asks for: under the theme's assets it reads through the theme's `Root`;
+   under the project it asks `Allowed::permit` (the one home of "what a build may
+   read", split out of `admit(FileId)`) and reads through the project `Root`;
+   anything else is refused. The old canonical-prefix check is gone, not kept: the
+   rewrite replaced it in the first commit. Paths are compared lexically after
+   making them absolute, against both the root's own spelling and its canonical one,
+   since the resolver hands back real paths; the read itself is always through the
+   `Root`, so a lexical match cannot widen what is read. grass's `Fs` (`Reads`)
+   confines `is_dir`, `is_file`, `read` and `canonicalize`; rolldown's `load` hook
+   returns the source, so rolldown opens no module. With no `assets { tsconfig }`
+   the bundler gets `TsConfig::Auto(false)`: no discovery, so no walk above the
+   project. `Layers` opens each root once; handlers take `&Layered` and read through
+   `Layered.root`, and the `path` field is gone. A raster's size is read from bytes
+   (`ImageFormat::dimensions`); encre-css's config is read through the project root
+   and parsed with `toml` (encre-css only has `from_file`).
+
+   Deviations and residuals:
+   - Behaviour change: a site with a `tsconfig.json` it never pinned no longer has it
+     applied. Pin it with `assets { tsconfig }`.
+   - A file elsewhere in the project that a stylesheet or script imports now needs
+     `paths { include }`, as a typst `read()` does.
+   - A project file refused to grass that exists is reported as outside the
+     allow-list; a path outside the project and the theme is just not found (an
+     existence probe would be ambient).
+   - A pinned tsconfig's `extends` is followed by oxc_resolver, ambient, as are its
+     `node_modules` and `package.json` lookups. Not refused: rolldown does not expose
+     the resolver's file system and `extends` is parsed inside it. The pinned path is
+     the site's (a theme can name one under the project through `theme.kdl`, a
+     `Reach`-confined key), and it is not itself checked against `Allowed`, since a
+     root `tsconfig.json` is the documented case.
+   - `tailwind { config }` is read through the project root without the allow-list,
+     for the same reason: a theme can name a project file there, and a parse error
+     quotes a line of it.
+   - Marker images (`ImageRef`, svg inlining, `compile/image.rs`) and
+     `Config::digest_of` still read the located path with `crate::fs`, ambient, so a
+     hand-written marker naming a theme file that is a link out of the theme is
+     followed. Milestone 4 moves them.
 4. **No new ambient fs.** The remaining direct `std::fs` calls ported;
    `clippy::disallowed_methods` on `std::fs::*` outside `fs/`, with a
    negative-control test that the lint fires.
