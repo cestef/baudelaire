@@ -182,6 +182,7 @@ impl Js {
             .with_plugins(self.plugins.clone())
             .build()
             .map_err(|e| AssetError::js(entry.display(), e))?;
+        self.gate.refused.clear();
         let output = self.runtime.block_on(bundler.generate()).map_err(|e| {
             self.gate.refused.take().map_or_else(
                 || AssetError::js(entry.display(), e),

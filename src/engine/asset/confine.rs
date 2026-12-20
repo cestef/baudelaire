@@ -68,6 +68,11 @@ impl Refused {
     pub(super) fn take(&self) -> Option<PathBuf> {
         self.0.lock().take()
     }
+
+    /// Forget any refusal, so the next run reports only its own.
+    pub(super) fn clear(&self) {
+        *self.0.lock() = None;
+    }
 }
 
 /// The files an import may name: the theme's assets, read through the theme's
