@@ -52,7 +52,7 @@ impl Handler for Raster {
         }
         let rel = file.rel.as_path();
         let bytes = file.root.read(rel)?;
-        let Some((full, _)) = ImageFormat::dimensions(&bytes) else {
+        let Some((full, _)) = ImageFormat::dimensions(std::io::Cursor::new(&bytes)) else {
             return Ok(Vec::new());
         };
         let widths = images.responsive.applicable(full);

@@ -112,11 +112,11 @@ impl ImageFormat {
             .map(|(format, ..)| *format)
     }
 
-    /// The pixel size of the raster in `bytes`, read from its header, or `None`
-    /// for bytes this build cannot read as one.
+    /// The pixel size of the raster `source` holds, read from its header alone,
+    /// or `None` for a source this build cannot read as one.
     #[cfg(feature = "images")]
-    pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-        image::ImageReader::new(std::io::Cursor::new(bytes))
+    pub fn dimensions(source: impl std::io::BufRead + std::io::Seek) -> Option<(u32, u32)> {
+        image::ImageReader::new(source)
             .with_guessed_format()
             .ok()?
             .into_dimensions()

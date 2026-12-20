@@ -11,8 +11,8 @@ mod walk;
 pub use beneath::Beneath;
 pub use contained::Contained;
 pub use ops::{
-    copy, create_dir_all, read, read_dir, read_to_string, remove_dir_all, remove_file, rename,
-    write, write_all, write_atomic,
+    copy, create_dir_all, open, read, read_dir, read_to_string, remove_dir_all, remove_file,
+    rename, write, write_all, write_atomic,
 };
 pub use resolve::{canonical, canonicalize, expanded, plain, resolved, under_home};
 pub use root::Root;

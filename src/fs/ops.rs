@@ -13,6 +13,12 @@ pub fn read(path: impl AsRef<Path>) -> Result<Vec<u8>> {
     std::fs::read(path).map_err(|e| FsError::new(Op::Read, path, e).into())
 }
 
+/// The file at `path`, open for reading, for a reader that needs only part of it.
+pub fn open(path: impl AsRef<Path>) -> Result<std::fs::File> {
+    let path = path.as_ref();
+    std::fs::File::open(path).map_err(|e| FsError::new(Op::Read, path, e).into())
+}
+
 pub fn write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> Result<()> {
     let path = path.as_ref();
     std::fs::write(path, contents).map_err(|e| FsError::new(Op::Write, path, e).into())

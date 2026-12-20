@@ -147,7 +147,7 @@ impl ImageRef {
     /// The pixel size of the image at `source`, read from the file's header.
     #[cfg(feature = "images")]
     fn dimensions(source: &Path) -> Option<(u32, u32)> {
-        ImageFormat::dimensions(&crate::fs::read(source).ok()?)
+        ImageFormat::dimensions(std::io::BufReader::new(crate::fs::open(source).ok()?))
     }
 
     /// The widths a `srcset` for this image can offer: the configured ones
