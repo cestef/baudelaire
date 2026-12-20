@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::{Confine, Refused};
+use super::{Confine, Place, Refused};
 use crate::config::Config;
 
 fn project(include: &[&str]) -> (tempfile::TempDir, Confine) {
@@ -46,5 +46,8 @@ fn a_dotdot_cannot_climb_out_of_the_project() {
     let (tmp, confine) = project(&[]);
     let escape = tmp.path().join("assets/../../secret.txt");
     assert!(confine.read(&escape, &Refused::default()).is_err());
-    assert!(!confine.is_file(Path::new("/etc/hostname"), &Refused::default()));
+    assert!(matches!(
+        confine.place(Path::new("/etc/hostname")),
+        Place::Outside
+    ));
 }

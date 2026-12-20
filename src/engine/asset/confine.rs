@@ -8,10 +8,8 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use crate::config::Config;
-#[cfg(feature = "sass")]
-use crate::error::AssetError;
-use crate::error::Result;
+use crate::config::{Config, Slashed};
+use crate::error::{AssetError, Result};
 use crate::fs::{self, Root};
 use crate::theme::Theme;
 use crate::world::allowed::Allowed;
@@ -62,7 +60,7 @@ pub(super) enum Place<'a> {
 pub(super) struct Refused(Mutex<Option<PathBuf>>);
 
 impl Refused {
-    pub(super) fn note(&self, path: &Path) {
+    fn note(&self, path: &Path) {
         *self.0.lock() = Some(path.to_path_buf());
     }
 
@@ -133,6 +131,7 @@ impl Confine {
     /// Whether `path` is a file this build may read. A project file that exists
     /// but is not listed is noted in `refused`, so the compiler's own "not found"
     /// can say why.
+    #[cfg(feature = "sass")]
     pub(super) fn is_file(&self, path: &Path, refused: &Refused) -> bool {
         match self.place(path) {
             Place::Open(root, rel) => root.is_file(rel),
@@ -162,11 +161,14 @@ impl Confine {
     }
 
     /// The bytes of `path`, or the refusal, noted in `refused`.
-    #[cfg(feature = "sass")]
     pub(super) fn read(&self, path: &Path, refused: &Refused) -> Result<Vec<u8>> {
         match self.place(path) {
             Place::Open(root, rel) => Ok(root.read(rel)?),
-            Place::Unlisted(_) | Place::Outside => {
+            Place::Unlisted(rel) => {
+                refused.note(path);
+                Err(AssetError::outside(Slashed(&rel)).into())
+            }
+            Place::Outside => {
                 refused.note(path);
                 Err(AssetError::outside(path.display()).into())
             }
@@ -174,5 +176,5 @@ impl Confine {
     }
 }
 
-#[cfg(all(test, feature = "sass"))]
+#[cfg(test)]
 mod tests;

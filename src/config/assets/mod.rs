@@ -41,10 +41,10 @@ pub struct AssetConfig {
     #[key(nested(SourceMapConfig))]
     pub sourcemap: SourceMapConfig,
 
-    /// The `tsconfig.json` TypeScript and JSX are transformed against. Unset, one is discovered per script.
+    /// The `tsconfig.json` TypeScript and JSX are transformed against. Unset, none is used.
     ///
-    /// Relative to the project root. Unset, one is discovered per module,
-    /// walking up from the file as `tsc` does.
+    /// Relative to the project root. The bundler never searches for one, since
+    /// a search walks up past the project and a theme's script could steer it.
     #[key(opt path)]
     pub tsconfig: Option<PathBuf>,
 

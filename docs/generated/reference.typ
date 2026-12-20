@@ -110,7 +110,7 @@
   (path: "assets.sourcemap", key: "sourcemap", shape: "block", doc: "What becomes of each kind of asset's source map. Embeds the original sources, so asking for one publishes them.", depth: 1, section: true),
   (path: "assets.sourcemap.scripts", key: "scripts", shape: "off | inline | external | hidden", doc: "What becomes of the source map for a bundled script.", depth: 2, section: false),
   (path: "assets.sourcemap.styles", key: "styles", shape: "off | inline | external | hidden", doc: "What becomes of the source map for a processed stylesheet.", depth: 2, section: false),
-  (path: "assets.tsconfig", key: "tsconfig", shape: "path", doc: "The `tsconfig.json` TypeScript and JSX are transformed against. Unset, one is discovered per script.", depth: 1, section: false),
+  (path: "assets.tsconfig", key: "tsconfig", shape: "path", doc: "The `tsconfig.json` TypeScript and JSX are transformed against. Unset, none is used.", depth: 1, section: false),
   (path: "assets.images", key: "images", shape: "block", doc: "Image markup and build-time processing.", depth: 1, section: true),
   (path: "assets.images.lazy", key: "lazy", shape: "flag", doc: "Mark images `loading=\"lazy\"`.", depth: 2, section: false),
   (path: "assets.images.extract", key: "extract", shape: "flag", doc: "Write images typst embedded in the page out as their own files.", depth: 2, section: false),

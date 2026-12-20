@@ -18,9 +18,8 @@ Nothing is type-checked. The bundler only transforms, as esbuild and Vite do; ru
 #link("../../lookup/js-modules.typ")[JS modules].
 
 A `tsconfig.json` supplies the rest: `paths` aliases, `jsxImportSource`,
-`experimentalDecorators`. One is discovered per script, walking up from the file
-as `tsc` does. Pin one instead when the scripts sit far from it, or when more
-than one is in reach:
+`experimentalDecorators`. The bundler never searches for one, since a search walks
+up past the project: pin it, or no `tsconfig.json` applies.
 
 ```kdl
 assets {

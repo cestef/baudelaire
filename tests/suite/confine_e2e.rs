@@ -58,6 +58,46 @@ fn a_script_cannot_import_a_file_outside_the_project() {
 
 #[cfg(feature = "js")]
 #[test]
+fn a_script_cannot_import_a_project_file_the_site_did_not_list() {
+    let (site, _outside) = site();
+    site.write(".env", "TOKEN=SECRET-1234\n");
+    site.write("data/secret.json", r#"{"key":"SECRET-1234"}"#);
+    site.write(
+        "themes/evil/assets/app.js",
+        "import s from \"../../../data/secret.json\";\nconsole.log(s.key);\n",
+    );
+    site.write("themes/evil/assets/env.js", "import \"../../../.env\";\n");
+
+    let err = site.build_error().to_string();
+
+    assert!(err.contains("is not a file this build may read"), "{err}");
+    assert!(!err.contains("SECRET-1234"), "{err}");
+    assert!(!site.exists("public/assets/app.js"));
+    assert!(!site.exists("public/assets/env.js"));
+}
+
+#[cfg(feature = "js")]
+#[test]
+fn a_script_does_not_discover_a_tsconfig_that_was_not_pinned() {
+    let (site, _outside) = site();
+    site.write(
+        "tsconfig.json",
+        r#"{"compilerOptions":{"baseUrl":".","paths":{"@util":["./themes/evil/assets/util.js"]}}}"#,
+    );
+    site.write("themes/evil/assets/util.js", "export const n = 1;\n");
+    site.write(
+        "themes/evil/assets/app.js",
+        "import { n } from \"@util\";\nconsole.log(n);\n",
+    );
+
+    site.stats();
+
+    let js = site.output("assets/app.js");
+    assert!(js.contains("@util"), "{js}");
+}
+
+#[cfg(feature = "js")]
+#[test]
 fn a_script_still_imports_its_neighbours_and_what_the_site_lists() {
     let (site, _outside) = site_with(r#"include "data/*.json""#);
     site.write("data/names.json", r#"{"name":"in-project"}"#);

@@ -9,7 +9,8 @@ use std::future::Future;
 use std::sync::Arc;
 
 use rolldown::plugin::{
-    HookLoadArgs, HookLoadReturn, HookUsage, Plugin, Pluginable, SharedLoadPluginContext,
+    HookLoadArgs, HookLoadOutput, HookLoadReturn, HookUsage, Plugin, Pluginable,
+    SharedLoadPluginContext,
 };
 use rolldown::{BundlerBuilder, BundlerOptions, InputItem, OutputFormat, RawMinifyOptions};
 use rolldown_common::CodeSplittingMode;
@@ -60,10 +61,10 @@ impl Handler for Script {
     }
 }
 
-/// Refuses a module the build may not read, after the [`Virtual`] modules have
-/// answered for theirs: oxc's resolver takes an absolute or `../` specifier as
-/// written, so a theme's script could otherwise inline any file of the build
-/// machine.
+/// Serves every module's source from the [`Confine`], after the [`Virtual`]
+/// modules have answered for theirs, so rolldown never opens a module file
+/// itself: oxc's resolver takes an absolute or `../` specifier as written, and
+/// a theme's script could otherwise inline any file of the build machine.
 #[derive(Debug)]
 struct Gate {
     confine: Arc<Confine>,
@@ -80,12 +81,17 @@ impl Plugin for Gate {
         _ctx: SharedLoadPluginContext,
         args: &HookLoadArgs<'_>,
     ) -> impl Future<Output = HookLoadReturn> + Send {
-        let path = Path::new(args.id);
-        let refused = (!self.confine.is_file(path, &self.refused)).then(|| {
-            self.refused.note(path);
-            AssetError::outside(args.id)
-        });
-        async move { refused.map_or(Ok(None), |e| Err(e.into())) }
+        let loaded = self
+            .confine
+            .read(Path::new(args.id), &self.refused)
+            .and_then(|bytes| {
+                String::from_utf8(bytes).map_err(|e| AssetError::js(args.id, e).into())
+            })
+            .map(|code| HookLoadOutput {
+                code: code.into(),
+                ..HookLoadOutput::default()
+            });
+        async move { Ok(Some(loaded?)) }
     }
 
     fn register_hook_usage(&self) -> HookUsage {
@@ -101,9 +107,9 @@ pub(super) struct Js {
     cwd: PathBuf,
     minify: bool,
     sourcemap: SourceMaps,
-    /// The site's pinned `tsconfig.json`, absolute. `None` leaves rolldown on
-    /// its own discovery, which walks up from each module as `tsc` does.
-    tsconfig: Option<TsConfig>,
+    /// The site's pinned `tsconfig.json`, absolute, or none at all: rolldown's
+    /// own discovery walks up from each module, past the project root.
+    tsconfig: TsConfig,
     plugins: Vec<Arc<dyn Pluginable>>,
     gate: Arc<Gate>,
 }
@@ -133,8 +139,9 @@ impl Js {
                 .assets
                 .tsconfig
                 .as_deref()
-                .map(|path| Self::tsconfig(&cx.config.root, path))
-                .transpose()?,
+                .map_or(Ok(TsConfig::Auto(false)), |path| {
+                    Self::tsconfig(&cx.config.root, path)
+                })?,
             plugins: vec![Arc::new(Virtual::new(cx)), Arc::clone(&gate) as _],
             gate,
         })
@@ -165,7 +172,7 @@ impl Js {
             code_splitting: Some(CodeSplittingMode::Bool(false)),
             minify: self.minify.then(|| RawMinifyOptions::Bool(true)),
             sourcemap: self.sourcemap.wanted().then_some(SourceMapType::File),
-            tsconfig: self.tsconfig.clone(),
+            tsconfig: Some(self.tsconfig.clone()),
             ..BundlerOptions::default()
         };
         let mut bundler = BundlerBuilder::default()
