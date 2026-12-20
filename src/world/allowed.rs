@@ -122,20 +122,15 @@ impl Allowed {
     fn links(&self) -> Result<Vec<PathBuf>> {
         let mut found = Vec::new();
         for tree in self.trees.iter().filter(|tree| tree.is_dir()) {
-            let walked = Walk::new(tree)
+            let links = Walk::new(tree)
                 .skipping(|dir| {
                     self.theme
                         .as_ref()
                         .is_some_and(|theme| dir.starts_with(theme))
                 })
-                .tree()?;
-            for path in walked.dirs.iter().chain(&walked.files) {
-                let linked = path
-                    .symlink_metadata()
-                    .is_ok_and(|meta| meta.file_type().is_symlink());
-                if linked {
-                    found.extend(Self::within(&self.root, &crate::fs::canonical(path)));
-                }
+                .links()?;
+            for path in links {
+                found.extend(Self::within(&self.root, &crate::fs::canonical(&path)));
             }
         }
         Ok(found)

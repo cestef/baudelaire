@@ -54,6 +54,25 @@ impl<'a> Walk<'a> {
         Ok(self.tree()?.files)
     }
 
+    /// Every symbolic link in the tree, found without entering any, so a link
+    /// to `/` costs one entry rather than a walk of the machine.
+    pub fn links(&self) -> Result<Vec<PathBuf>> {
+        let mut found = Vec::new();
+        self.gather(self.root, &mut found)?;
+        Ok(found)
+    }
+
+    fn gather(&self, dir: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
+        for path in read_dir(dir)? {
+            if path.is_symlink() {
+                found.push(path);
+            } else if path.is_dir() && !self.skip.as_ref().is_some_and(|skip| skip(&path)) {
+                self.gather(&path, found)?;
+            }
+        }
+        Ok(())
+    }
+
     fn descend(&self, dir: &Path, seen: &mut BTreeSet<PathBuf>, tree: &mut Tree) -> Result<()> {
         for path in read_dir(dir)? {
             if !path.is_dir() {
@@ -92,6 +111,21 @@ mod tests {
 
         assert_eq!(files.len(), 1, "{files:?}");
         assert!(files[0].ends_with("posts/a.typ"), "{files:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn links_are_found_without_being_entered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("content");
+        create_dir_all(root.join("posts")).unwrap();
+        std::os::unix::fs::symlink("/", root.join("posts/everything")).unwrap();
+        std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
+
+        let mut links = super::Walk::new(&root).links().unwrap();
+        links.sort();
+
+        assert_eq!(links, [root.join("loop"), root.join("posts/everything")]);
     }
 
     #[test]
