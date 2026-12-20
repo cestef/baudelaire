@@ -400,12 +400,14 @@ impl<'a> Assets<'a> {
         map: &AssetMap,
     ) -> Result<Render> {
         let Layered {
-            rel, path: file, ..
+            rel,
+            path: file,
+            root,
         } = source;
         let rel = rel.clone();
         let served = handler.rename(&rel);
         let key = if handler.pure() {
-            Some(self.memo.key(&fs::read(file)?, &rel))
+            Some(self.memo.key(&root.read(&rel)?, &rel))
         } else {
             None
         };
