@@ -427,7 +427,7 @@ impl ThemeUpdateArgs {
         use crate::theme::{Lock, State};
 
         let this = self.theme.vendored(cx, says.theme(), &self.theme.name)?;
-        let tracked = Lock::uninstall(this.open()?, self.force)?;
+        let tracked = Lock::uninstall(&this.dir, self.force)?;
         cx.ui.done(format_args!(
             "removed {} from {}",
             this.name.cyan(),

@@ -141,14 +141,6 @@ impl Root {
         })
     }
 
-    /// Remove this directory itself, which fails while it holds anything.
-    pub fn vacate(self) -> Outcome<()> {
-        let path = self.path;
-        self.dir
-            .remove_open_dir()
-            .map_err(|source| FsError::rooted(Op::Remove, path, source))
-    }
-
     pub fn is_file(&self, rel: impl AsRef<Path>) -> bool {
         self.dir.is_file(rel)
     }

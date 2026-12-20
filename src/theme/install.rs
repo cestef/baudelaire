@@ -115,7 +115,9 @@ impl Lock {
     ///
     /// The record goes only when nothing it tracks is left, so a `remove` that
     /// kept your edits can still be finished with `--force` later.
-    pub fn uninstall(root: Root, force: bool) -> Result<Vec<Tracked>> {
+    pub fn uninstall(dir: &Path, force: bool) -> Result<Vec<Tracked>> {
+        let not_installed = || ThemeError::not_installed(&dir.display().to_string());
+        let root = Root::open(dir).map_err(|_| not_installed())?;
         let Some(lock) = Self::read(&root) else {
             return Err(ThemeError::not_installed(&root.path().display().to_string()).into());
         };
@@ -135,22 +137,46 @@ impl Lock {
         }
         if !kept {
             root.remove_file(Self::FILE).map_err(ThemeError::confined)?;
-            Self::prune(root);
+            Self::prune(&root, dir)?;
         }
         Ok(tracked)
     }
 
-    /// Drop the directories an uninstall emptied, and the theme's own when
-    /// nothing is left in it; [`Beneath`](crate::fs::Beneath) lists them
-    /// children before parents, which is the order they can go in. A directory
-    /// that still holds something refuses, and stays.
-    fn prune(root: Root) {
-        if let Ok(tree) = root.beneath().tree() {
-            for dir in &tree.dirs {
-                let _ = root.remove_dir(dir);
-            }
+    /// Drop the directories an uninstall emptied, then the theme's own entry;
+    /// [`Beneath`](crate::fs::Beneath) lists them children before parents,
+    /// which is the order they can go in.
+    ///
+    /// The theme's directory is removed as an entry of its parent, never
+    /// through its own handle, so a theme directory that is a link loses
+    /// neither the link nor what it points at.
+    fn prune(root: &Root, dir: &Path) -> Result<()> {
+        for sub in &root.beneath().tree()?.dirs {
+            Self::settled(root.remove_dir(sub))?;
         }
-        let _ = root.vacate();
+        let Some(name) = dir.file_name() else {
+            return Ok(());
+        };
+        let parent = dir
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        Self::settled(Root::open(parent)?.remove_dir(name))
+    }
+
+    /// A removal refused because something is still inside, or because the
+    /// entry is a link, leaves the tree as asked; anything else is a failure.
+    fn settled(removal: std::result::Result<(), crate::error::FsError>) -> Result<()> {
+        match removal {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(())
+            }
+            other => other.map_err(ThemeError::confined),
+        }
     }
 
     /// The files an installed copy holds, whatever its record claims, for a
@@ -327,6 +353,25 @@ mod tests {
     /// not turn an update into a write, or a remove into a delete, out there.
     #[test]
     #[cfg(unix)]
+    fn removing_a_linked_theme_keeps_the_link_and_its_target() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let checkout = tmp.path().join("checkout");
+        let dir = tmp.path().join("themes/albatros");
+        albatros().install(&at(&checkout)).expect("install");
+        std::fs::create_dir_all(tmp.path().join("themes")).expect("mkdir");
+        std::os::unix::fs::symlink(&checkout, &dir).expect("link");
+
+        Lock::uninstall(&dir, true).expect("remove");
+
+        assert!(
+            checkout.is_dir(),
+            "the link's target is not the theme's to delete"
+        );
+        assert!(dir.symlink_metadata().expect("link").is_symlink());
+    }
+
+    #[test]
+    #[cfg(unix)]
     fn a_symlinked_directory_is_never_written_or_deleted_through() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = tmp.path().join("albatros");
@@ -341,7 +386,7 @@ mod tests {
         std::os::unix::fs::symlink(&outside, dir.join("assets")).expect("link");
 
         theme.update(&at(&dir), true).expect("update");
-        Lock::uninstall(at(&dir), true).expect("remove");
+        Lock::uninstall(&dir, true).expect("remove");
 
         assert_eq!(std::fs::read(&victim).expect("read"), b"precious");
         assert_eq!(std::fs::read_dir(&outside).expect("ls").count(), 1);
@@ -369,7 +414,7 @@ mod tests {
             "a found file is the author's, not a file this version adds"
         );
 
-        Lock::uninstall(at(&dir), true).expect("remove");
+        Lock::uninstall(&dir, true).expect("remove");
         assert_eq!(std::fs::read(&style).expect("read"), MINE);
     }
 
@@ -461,7 +506,7 @@ mod tests {
             "a climbing path is judged without reading it"
         );
 
-        Lock::uninstall(at(&dir), true).expect("remove");
+        Lock::uninstall(&dir, true).expect("remove");
         assert_eq!(std::fs::read(&outside).expect("read"), THEIRS);
     }
 
