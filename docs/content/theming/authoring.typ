@@ -133,3 +133,13 @@ typst { registry "https://packages.example.net" }
 ```
 
 A mirror redirects downloads only. It does not change where a package lands or where a local one is looked up.
+
+The directories themselves move with the same variables typst reads, so a build that fetches packages ahead of time (typix under Nix, an air-gapped CI cache) needs nothing else:
+
+#table(
+  columns: 3,
+  align: (left, left, left),
+  table.header([Variable], [Replaces], [Holds]),
+  [`TYPST_PACKAGE_PATH`], [`~/.local/share/typst/packages`], [`@local` and every other installed namespace.],
+  [`TYPST_PACKAGE_CACHE_PATH`], [`~/.cache/typst/packages`], [Downloaded `@preview` packages.],
+)

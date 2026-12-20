@@ -28,6 +28,7 @@ mod i18n_e2e;
 mod images_e2e;
 mod incremental_e2e;
 mod navigation_e2e;
+mod packages_e2e;
 #[cfg(feature = "pdf")]
 mod pdf_e2e;
 mod reference;

@@ -293,7 +293,7 @@ impl Cache {
     /// edited by hand, while a template shared from beside the project is, and
     /// keying it absolutely is not what makes it uninteresting.
     pub fn read(&self) -> impl Iterator<Item = PathBuf> + '_ {
-        let packaged = crate::world::Store::dirs();
+        let packaged = crate::world::Store::system().dirs();
         self.next
             .pages
             .values()
