@@ -150,13 +150,19 @@ impl Confine {
         matches!(self.place(path), Place::Open(root, rel) if root.is_dir(&rel))
     }
 
-    /// `path` as one spelling for the file it names, when it is one this build
-    /// may read.
+    /// The real path of the file `path` names, when it is one this build may
+    /// read: the compiler resolves a sheet's own imports against it, so a linked
+    /// sheet imports from beside its target, and two spellings are one module.
     #[cfg(feature = "sass")]
     pub(super) fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        match (self.place(path), Self::lexical(path)) {
-            (Place::Open(root, rel), Some(named)) if root.exists(&rel) => Ok(named),
-            _ => Err(io::ErrorKind::NotFound.into()),
+        match self.place(path) {
+            Place::Open(root, rel) => {
+                let target = root
+                    .canonicalize(&rel)
+                    .map_err(crate::error::FsError::into_source)?;
+                Ok(fs::plain(fs::canonical(root.path())).join(target))
+            }
+            Place::Unlisted(_) | Place::Outside => Err(io::ErrorKind::NotFound.into()),
         }
     }
 
