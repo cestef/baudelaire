@@ -9,13 +9,14 @@ mod sigv4;
 mod ssh;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::config::{Config, Slashed};
 use crate::engine::gate::Gate;
 use crate::error::deploy::Phase;
 use crate::error::warning::RemotePathsRefused;
 use crate::error::{BaudelaireErrorKind, DeployError, Result};
+use crate::fs::Root;
 use crate::remote::{Backend, Options};
 use crate::ui::{Count, Marker, Ui};
 
@@ -104,7 +105,7 @@ use self::ssh::Ssh;
 /// The built output tree handed to every [`Backend`]: the `dist` root and every
 /// file under it as a forward-slashed, root-relative path.
 pub struct Dist {
-    root: PathBuf,
+    root: Root,
     /// Every file under `root`, as a sorted, forward-slashed relative path.
     pub files: Vec<String>,
 }
@@ -112,24 +113,23 @@ pub struct Dist {
 impl Dist {
     /// Walk `root` into the set of relative file paths.
     ///
-    /// A walk stays inside the tree it was rooted at, so a symlink pointing
-    /// elsewhere cannot have the deploy upload files the build never produced.
-    fn scan(root: &Path) -> Result<Self> {
-        let mut files: Vec<String> = crate::fs::Walk::new(root)
+    /// The walk and every read go through the one [`Root`], so a symlink
+    /// pointing elsewhere cannot have the deploy upload files the build never
+    /// produced.
+    fn scan(dir: &Path) -> Result<Self> {
+        let root = Root::open(dir)?;
+        let mut files: Vec<String> = root
+            .beneath()
             .files()?
             .iter()
-            .filter_map(|path| path.strip_prefix(root).ok())
             .map(|rel| Slashed(rel).to_string())
             .collect();
         files.sort();
-        Ok(Self {
-            root: root.to_owned(),
-            files,
-        })
+        Ok(Self { root, files })
     }
 
     pub fn read(&self, rel: &str) -> Result<Vec<u8>> {
-        crate::fs::read(self.root.join(rel))
+        Ok(self.root.read(rel)?)
     }
 
     /// Digest every file with `hash`, keyed by relative path.
@@ -520,6 +520,20 @@ mod tests {
             secret: None,
             interaction: &Headless,
         }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_out_of_dist_is_neither_listed_nor_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("dist");
+        std::fs::create_dir(&out).unwrap();
+        std::fs::write(tmp.path().join("secret"), "s3cret").unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("secret"), out.join("leak")).unwrap();
+        let dist = dist(&out, 1);
+
+        assert_eq!(dist.files, ["000.html"]);
+        assert!(dist.read("leak").is_err());
     }
 
     #[test]

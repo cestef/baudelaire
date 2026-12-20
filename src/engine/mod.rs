@@ -135,9 +135,20 @@ impl Engine {
         self.project.refresh();
         let built = self.run(ui);
         if built.is_err() {
-            let _ = std::fs::remove_dir_all(self.config.asset_staging());
+            self.discard(&[self.config.asset_staging_name()]);
         }
         built
+    }
+
+    /// Remove the named trees under `dist`: scratch, so one that is not there,
+    /// or a `dist` that is not either, is already clean.
+    fn discard(&self, trees: &[String]) {
+        let Ok(dist) = fs::Root::open(&self.config.paths.dist) else {
+            return;
+        };
+        for tree in trees {
+            let _ = dist.remove_dir_all(tree);
+        }
     }
 
     /// Whether this engine may build again: its world holds build metadata
@@ -159,7 +170,7 @@ impl Engine {
         hooks.before(ui)?;
         let mut statics = self.staged(ui)?;
         let planned = self.planned("planned build", ui)?;
-        Static::new(&self.config, self.theme.as_ref()).verbatim(&planned.pages, &mut statics)?;
+        Static::new(&self.config, self.theme.as_ref())?.verbatim(&planned.pages, &mut statics)?;
         let warned = ui.warnings();
         self.announce(&planned, ui);
         let prepare = self.prepared(&planned, ui)?;
@@ -249,10 +260,12 @@ impl Engine {
     /// Prepare `dist` and seed it with the static tree, which goes down first
     /// so a generated page or asset at the same output path overwrites it.
     fn stage(&self) -> Result<Copied> {
-        fs::create_dir_all(&self.config.paths.dist)?;
-        let _ = std::fs::remove_dir_all(self.config.asset_staging());
-        let _ = std::fs::remove_dir_all(self.config.asset_replaced());
-        let statics = Static::new(&self.config, self.theme.as_ref()).copy()?;
+        let seed = Static::new(&self.config, self.theme.as_ref())?;
+        self.discard(&[
+            self.config.asset_staging_name(),
+            self.config.asset_replaced_name(),
+        ]);
+        let statics = seed.copy()?;
         debug!(
             count = statics.count,
             bytes = statics.bytes,
@@ -600,7 +613,7 @@ impl Engine {
             .chain(generated.paths.iter().cloned())
             .collect();
         let pruned = prune::Prune::new(
-            &self.config.paths.dist,
+            fs::Root::open(&self.config.paths.dist)?,
             &self.config.asset_dist(),
             &self.config.cache.dir,
             &self.config.prune.keep,

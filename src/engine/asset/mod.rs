@@ -159,23 +159,25 @@ impl<'a> Assets<'a> {
     /// a build that dies in it leaves every asset URL a 404 until the next
     /// build that gets all the way through.
     pub fn publish(&self) -> Result<()> {
-        let served = self.config.asset_dist();
-        if !self.dst.exists() {
-            if served.exists() {
-                fs::remove_dir_all(&served)?;
+        let dist = fs::Root::open(&self.config.paths.dist)?;
+        let served = self.config.asset_name();
+        let staged = self.config.asset_staging_name();
+        let aside = self.config.asset_replaced_name();
+        if !dist.exists(&staged) {
+            if dist.exists(served) {
+                dist.remove_dir_all(served)?;
             }
             return Ok(());
         }
-        let aside = self.config.asset_replaced();
-        let _ = std::fs::remove_dir_all(&aside);
-        if served.exists() {
-            fs::rename(&served, &aside)?;
+        let _ = dist.remove_dir_all(&aside);
+        if dist.exists(served) {
+            dist.rename(served, &dist, &aside)?;
         }
-        if let Err(e) = fs::rename(&self.dst, &served) {
-            let _ = std::fs::rename(&aside, &served);
-            return Err(e);
+        if let Err(e) = dist.rename(&staged, &dist, served) {
+            let _ = dist.rename(&aside, &dist, served);
+            return Err(e.into());
         }
-        let _ = std::fs::remove_dir_all(&aside);
+        let _ = dist.remove_dir_all(&aside);
         Ok(())
     }
 
@@ -397,7 +399,9 @@ impl<'a> Assets<'a> {
         ctx: &Ctx,
         map: &AssetMap,
     ) -> Result<Render> {
-        let Layered { rel, path: file } = source;
+        let Layered {
+            rel, path: file, ..
+        } = source;
         let rel = rel.clone();
         let served = handler.rename(&rel);
         let key = if handler.pure() {

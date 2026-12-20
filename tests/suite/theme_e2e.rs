@@ -238,6 +238,35 @@ fn a_theme_part_linking_out_of_the_theme_is_ignored() {
     assert_ne!(config.lang, "de", "the linked theme.kdl was read");
 }
 
+/// A link inside a theme's `static/` that leaves the theme is not published,
+/// while one that stays inside it is.
+#[test]
+#[cfg(unix)]
+fn a_static_file_linking_out_of_the_theme_is_not_published() {
+    let site = site();
+    let outside = tempfile::tempdir().expect("tempdir");
+    std::fs::write(outside.path().join("id_rsa"), "SECRET").expect("write");
+    site.write("themes/plume/static/kept.txt", "kept");
+    std::os::unix::fs::symlink(
+        outside.path().join("id_rsa"),
+        site.path("themes/plume/static/leak"),
+    )
+    .expect("link");
+    std::os::unix::fs::symlink(outside.path(), site.path("themes/plume/static/dir")).expect("link");
+    std::os::unix::fs::symlink("kept.txt", site.path("themes/plume/static/alias.txt"))
+        .expect("link");
+    site.write(
+        "content/index.typ",
+        "#let frontmatter = (title: \"Home\", template: \"page.typ\",)\nHello.\n",
+    );
+
+    site.stats();
+
+    assert!(!site.exists("public/leak"));
+    assert!(!site.exists("public/dir/id_rsa"));
+    assert_eq!(site.read("public/kept.txt"), "kept");
+}
+
 /// Two keys a theme may not carry from inside a section it is otherwise
 /// allowed: an arbitrary response header on an arbitrary path, and a wildcard
 /// `redirect`, which claims no output file for the collision check to catch.

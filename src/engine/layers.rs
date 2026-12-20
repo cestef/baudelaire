@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::error::Result;
 use crate::fs;
@@ -18,6 +19,8 @@ pub(super) struct Layered {
     pub rel: PathBuf,
     /// Where to read it.
     pub path: PathBuf,
+    /// The layer's root, so a reader goes through the handle the walk used.
+    pub root: Arc<fs::Root>,
 }
 
 /// An ordered stack of source directories, later ones overriding earlier.
@@ -47,13 +50,14 @@ impl Layers {
         let mut found: BTreeMap<PathBuf, Layered> = BTreeMap::new();
         for dir in &self.0 {
             let root = match fs::Root::open(dir) {
-                Ok(root) => root,
+                Ok(root) => Arc::new(root),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error.into()),
             };
             for rel in root.beneath().files()? {
                 let path = root.display(&rel);
-                found.insert(rel.clone(), Layered { rel, path });
+                let root = Arc::clone(&root);
+                found.insert(rel.clone(), Layered { rel, path, root });
             }
         }
         Ok(found.into_values().collect())

@@ -129,7 +129,6 @@ impl<'a> Discovery<'a> {
                 .is_some_and(|n| n.starts_with('.'))
         };
         Ok(crate::fs::Walk::new(dir)
-            .following()
             .skipping(hidden)
             .files()?
             .into_iter()

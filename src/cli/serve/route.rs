@@ -11,6 +11,7 @@ use super::live::Live;
 use super::open::{Open, Unopenable};
 use crate::config::{Config, Percent};
 use crate::error::Result;
+use crate::fs::Root;
 use crate::mime::Mime;
 use crate::ui::{Level, Ui};
 
@@ -31,8 +32,9 @@ pub(super) struct Handler {
 /// running handler.
 #[derive(Clone)]
 pub(super) struct Route {
-    /// The served root, canonical so every per-request traversal check compares
-    /// canonical paths (with `..` and symlinks resolved) against it.
+    /// The served directory, opened as a [`Root`] for each request: `dist` may
+    /// not exist yet, or be rebuilt between two requests, and a request must
+    /// never reach outside whichever tree stands there.
     dist: PathBuf,
     /// The path the site is served under, stripped from each request so a
     /// subdirectory-hosted site (`url "https://host/docs"`) previews locally.
@@ -52,6 +54,7 @@ pub(super) struct Route {
 /// What a URL names under `dist`.
 #[derive(Debug, PartialEq, Eq)]
 enum Found {
+    /// A file, as a path relative to `dist` with its symlinks resolved.
     File(PathBuf),
     /// A directory index asked for without its trailing slash, answered with a
     /// redirect to this URL, as a static host does, so a relative link on the
@@ -61,28 +64,27 @@ enum Found {
 
 impl Route {
     /// Resolve a URL path to a file under [`dist`](Route::dist), honoring clean
-    /// URLs. Every candidate is checked to stay within it (see
-    /// [`within`](Route::within)), so a `..`-laden or symlinked request can
-    /// never escape the served root.
+    /// URLs. Every candidate is looked up through the [`Root`], so a
+    /// `..`-laden or symlinked request can never escape the served directory.
     fn resolve(&self, url: &str) -> Option<Found> {
         let (path, query) = url
             .split_once('?')
             .map_or((url, None), |(p, q)| (p, Some(q)));
         let rel = Self::below(&self.base, path).trim_start_matches('/');
         let rel = Percent::decode(rel);
-        let base = self.dist.join(&rel);
-        if let Some(file) = self.within(&base) {
+        let root = Root::open(&self.dist).ok()?;
+        let base = Path::new(&rel);
+        if let Some(file) = Self::within(&root, base) {
             return Some(Found::File(file));
         }
-        if let Some(index) = self.within(&base.join(Config::INDEX)) {
+        if let Some(index) = Self::within(&root, &base.join(Config::INDEX)) {
             return Some(if path.ends_with('/') {
                 Found::File(index)
             } else {
                 Found::Slash(query.map_or_else(|| format!("{path}/"), |q| format!("{path}/?{q}")))
             });
         }
-        self.within(&self.dist.join(format!("{rel}.html")))
-            .map(Found::File)
+        Self::within(&root, Path::new(&format!("{rel}.html"))).map(Found::File)
     }
 
     /// `url` with the site's base path removed, which only happens where the
@@ -97,19 +99,23 @@ impl Route {
             .unwrap_or(url)
     }
 
-    /// The canonical path of `candidate` when it is an existing file inside
-    /// `dist`, else `None`. The single guard against path traversal: both the
-    /// root and the candidate are canonical, so `..` segments and symlinks that
-    /// would leave the served tree are rejected before any read.
-    fn within(&self, candidate: &Path) -> Option<PathBuf> {
-        let canon = crate::fs::canonicalize(candidate).ok()?;
-        (canon.starts_with(&self.dist) && canon.is_file()).then_some(canon)
+    /// The resolved path of `candidate` when it is an existing file in `root`,
+    /// else `None`: a `..` or a symlink that would leave the tree resolves to
+    /// nothing.
+    fn within(root: &Root, candidate: &Path) -> Option<PathBuf> {
+        let resolved = root.canonicalize(candidate).ok()?;
+        root.is_file(&resolved).then_some(resolved)
+    }
+
+    /// The bytes of `rel`, a path [`resolve`](Route::resolve) found.
+    fn read(&self, rel: &Path) -> Result<Vec<u8>> {
+        Ok(Root::open(&self.dist)?.read(rel)?)
     }
 
     pub(super) fn new(config: &Config, addr: Option<SocketAddr>) -> Self {
         let dist = config.paths.dist.clone();
         Self {
-            dist: crate::fs::canonicalize(&dist).unwrap_or(dist),
+            dist,
             base: config.base_path().to_owned(),
             open: Open::new(config),
             langs: if config.multilingual() {
@@ -228,7 +234,8 @@ impl Handler {
     /// live-reload client into HTML when live reload is enabled.
     fn serve_file(&self, req: Request, path: &Path, status: u16) {
         let mime = Mime::of(path);
-        let Ok(mut body) = crate::fs::read(path) else {
+        let read = self.route.lock().read(path);
+        let Ok(mut body) = read else {
             self.ui.request(500, &path.display().to_string());
             let _ = req.respond(Response::empty(500));
             return;
@@ -249,13 +256,14 @@ impl Handler {
         self.ui.request(404, url);
         let found = {
             let route = self.route.lock();
+            let root = Root::open(&route.dist).ok();
             let scoped = route
                 .scope(url)
-                .map(|code| route.dist.join(code).join(crate::config::Config::NOT_FOUND));
+                .map(|code| Path::new(code).join(Config::NOT_FOUND));
             scoped
                 .into_iter()
-                .chain([route.dist.join(crate::config::Config::NOT_FOUND)])
-                .find_map(|candidate| route.within(&candidate))
+                .chain([PathBuf::from(Config::NOT_FOUND)])
+                .find_map(|candidate| Route::within(root.as_ref()?, &candidate))
         };
         match found {
             Some(page) => self.serve_file(req, &page, 404),
@@ -374,7 +382,7 @@ mod tests {
         ] {
             assert_eq!(
                 route.resolve(url),
-                Some(Found::File(route.dist.join(expected))),
+                Some(Found::File(expected.into())),
                 "{url}"
             );
         }
@@ -432,11 +440,11 @@ mod tests {
         route.base = "/docs".to_owned();
         assert_eq!(
             route.resolve("/docs/posts/a/"),
-            Some(Found::File(route.dist.join("posts/a/index.html")))
+            Some(Found::File("posts/a/index.html".into()))
         );
         assert_eq!(
             route.resolve("/docs/"),
-            Some(Found::File(route.dist.join("index.html")))
+            Some(Found::File("index.html".into()))
         );
         assert_eq!(route.resolve("/docsposts/a/"), None);
         route.langs = vec!["fr".to_owned()];
@@ -470,11 +478,10 @@ mod tests {
             .expect("symlink");
         assert_eq!(route.resolve("/leak.txt"), None);
 
-        std::os::unix::fs::symlink(route.dist.join("index.html"), route.dist.join("alias.html"))
-            .expect("symlink");
+        std::os::unix::fs::symlink("index.html", route.dist.join("alias.html")).expect("symlink");
         assert_eq!(
             route.resolve("/alias.html"),
-            Some(Found::File(route.dist.join("index.html")))
+            Some(Found::File("index.html".into()))
         );
     }
 
@@ -490,7 +497,7 @@ mod tests {
         route.base = "/docs".to_owned();
         assert_eq!(
             route.resolve("/docs/posts/a/"),
-            Some(Found::File(route.dist.join("posts/a/index.html")))
+            Some(Found::File("posts/a/index.html".into()))
         );
     }
 

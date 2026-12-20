@@ -121,7 +121,7 @@ impl Fonts {
     fn walk(&self, dir: &Path, into: &mut Faces) {
         const FACES: [&str; 4] = ["ttf", "ttc", "otf", "otc"];
 
-        let Ok(files) = crate::fs::Walk::new(dir).following().files() else {
+        let Ok(files) = crate::fs::Walk::new(dir).files() else {
             return;
         };
         for path in files {

@@ -773,9 +773,12 @@ impl Config {
     /// failed build leaves the served assets the existing HTML references.
     /// Everything reading processed assets mid-build reads here.
     pub fn asset_staging(&self) -> PathBuf {
-        self.paths
-            .dist
-            .join(format!(".{}.staging", self.asset_name()))
+        self.paths.dist.join(self.asset_staging_name())
+    }
+
+    /// [`Config::asset_staging`] as a name under `dist`.
+    pub fn asset_staging_name(&self) -> String {
+        format!(".{}.staging", self.asset_name())
     }
 
     /// Where the tree being replaced is moved aside to while
@@ -784,9 +787,12 @@ impl Config {
     ///
     /// [`Assets::publish`]: crate::engine::asset::Assets::publish
     pub fn asset_replaced(&self) -> PathBuf {
-        self.paths
-            .dist
-            .join(format!(".{}.replaced", self.asset_name()))
+        self.paths.dist.join(self.asset_replaced_name())
+    }
+
+    /// [`Config::asset_replaced`] as a name under `dist`.
+    pub fn asset_replaced_name(&self) -> String {
+        format!(".{}.replaced", self.asset_name())
     }
 
     /// A URL's path segments, joined back with everything that is not one
