@@ -10,6 +10,56 @@ chores are visible in the git history and change nothing for a site.
 [kac]: https://keepachangelog.com/en/1.1.0/
 [semver]: https://semver.org/spec/v2.0.0.html
 
+## [0.0.22] - 2026-12-20
+
+### Changed
+
+- **Typst reads only what the site lists.** A page or template can read the
+  content, templates, assets and static folders, the theme, declared `sources` and
+  entity data. Anything else, such as a `data/` folder read with `csv()`, fails with
+  "not a file this build may read" until it is listed: `paths { include
+  "data/**" }`. `serve { include }` moved there and now fails with
+  `baudelaire::config::moved`.
+
+- **A `tsconfig.json` applies only when named.** The bundler no longer searches for
+  one. Set `assets { tsconfig "tsconfig.json" }` to keep it; one where the search
+  used to find it warns with `baudelaire::assets::unpinned_tsconfig`. A script that
+  imports from `node_modules` needs `paths { include "node_modules/**" }`.
+
+### Added
+
+- **A page carries a stable id.** `id: "3lbm7wqk2fh6x"` in the frontmatter survives
+  renames and moves, and templates read it as `page.id`. `baudelaire new` writes
+  one, and `baudelaire id` gives one to every page that has none. Two pages with
+  one id fail with `baudelaire::content::duplicate_uid`.
+
+- **typst-cli's environment is honoured.** `TYPST_PACKAGE_PATH`,
+  `TYPST_PACKAGE_CACHE_PATH` and `TYPST_FONT_PATHS` work as they do for `typst`.
+  `SOURCE_DATE_EPOCH` fixes `datetime.today()` and `sys.inputs.baudelaire.date`;
+  drafts and scheduled pages still go by the real date.
+
+### Security
+
+- **Every file access goes through a directory handle.** Themes, `dist`, `static`
+  and the project are opened once with cap-std, so a symlink or `..` cannot reach
+  past them, including during theme install, `verbatim`, `serve` and deploy. A
+  directory theme is sealed like a package, and a theme naming a path the site does
+  not read fails with `baudelaire::theme::unread`.
+
+### Fixed
+
+- **An I/O failure is reported, never taken for a missing file.** A file that
+  cannot be read, a cache that cannot be written, or a cleanup that fails used to be
+  skipped quietly. It now fails the build, or warns when the output is already
+  complete. An environment variable that is set but not UTF-8 fails with
+  `baudelaire::env::unicode`, where a `${VAR:-default}` used to take its default.
+
+- **An SSH deploy replaces a dangling symlink on the host.** It also no longer fails
+  a finished deploy over a session that did not close cleanly.
+
+- **A package theme's images resolve.** An image inside a theme imported as a
+  package was looked up in the project and missed.
+
 ## [0.0.21] - 2026-11-27
 
 ### Security
@@ -4340,6 +4390,7 @@ take these as warnings.
 - Orphans properly cleaned by `clean`
 
 [unreleased]: https://github.com/cestef/baudelaire/compare/v0.0.21...HEAD
+[0.0.22]: https://github.com/cestef/baudelaire/compare/v0.0.21...v0.0.22
 [0.0.21]: https://github.com/cestef/baudelaire/compare/v0.0.20...v0.0.21
 [0.0.20]: https://github.com/cestef/baudelaire/compare/v0.0.19...v0.0.20
 [0.0.19]: https://github.com/cestef/baudelaire/compare/v0.0.18...v0.0.19
