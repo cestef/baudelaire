@@ -44,6 +44,9 @@ pub(in crate::engine) struct Memo {
     /// Everything besides the source bytes that changes an asset's output.
     salt: Hash,
     enabled: bool,
+    /// Writes that failed after the output they would speed up was produced,
+    /// for the owner to report.
+    unsaved: parking_lot::Mutex<Vec<crate::error::BaudelaireErrorKind>>,
 }
 
 impl Memo {
@@ -52,6 +55,20 @@ impl Memo {
             dir: config.cache.dir.join("assets"),
             salt: Hash::of(&(&config.assets, config.asset_name(), Renderer::current())),
             enabled: config.cache.incremental,
+            unsaved: parking_lot::Mutex::default(),
+        }
+    }
+
+    /// The writes that failed since the last call.
+    pub(in crate::engine) fn unsaved(&self) -> Vec<crate::error::BaudelaireErrorKind> {
+        std::mem::take(&mut *self.unsaved.lock())
+    }
+
+    /// Store what `key` rendered to; a failure is kept for [`Memo::unsaved`],
+    /// since the output it would speed up next time is already right.
+    pub(in crate::engine) fn put(&self, key: &Hash, primary: Option<&[u8]>, variants: &[Variant]) {
+        if let Err(error) = self.write(key, primary, variants) {
+            self.unsaved.lock().push(error);
         }
     }
 
@@ -105,12 +122,7 @@ impl Memo {
     /// A blob is staged and renamed, and a file whose bytes do not hash to its
     /// own name is rewritten rather than kept: an interrupted write is a miss
     /// once, not a key that misses forever.
-    pub(in crate::engine) fn put(
-        &self,
-        key: &Hash,
-        primary: Option<&[u8]>,
-        variants: &[Variant],
-    ) -> Result<()> {
+    fn write(&self, key: &Hash, primary: Option<&[u8]>, variants: &[Variant]) -> Result<()> {
         if !self.enabled {
             return Ok(());
         }
@@ -172,6 +184,19 @@ mod tests {
     }
 
     #[test]
+    fn a_put_that_cannot_write_is_kept_for_the_caller_to_warn() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        crate::fs::create_dir_all(tmp.path().join(".baudelaire")).expect("mkdir");
+        crate::fs::write(tmp.path().join(".baudelaire/cache"), "a file").expect("block");
+        let memo = memo(tmp.path());
+
+        memo.put(&Hash::of(&"a-key"), Some(b"rendered"), &[]);
+
+        assert_eq!(memo.unsaved().len(), 1);
+        assert!(memo.unsaved().is_empty(), "taken once");
+    }
+
+    #[test]
     fn an_absent_entry_is_a_silent_miss() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let memo = memo(tmp.path());
@@ -201,7 +226,8 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let memo = memo(tmp.path());
         let key = Hash::of(&"a-key");
-        memo.put(&key, Some(b"rendered"), &[]).expect("put");
+        memo.put(&key, Some(b"rendered"), &[]);
+        assert!(memo.unsaved().is_empty());
         assert_eq!(
             memo.get(&key).expect("read").expect("stored").0.as_deref(),
             Some(b"rendered".as_slice())
@@ -214,7 +240,8 @@ mod tests {
             "a torn blob reads as a miss"
         );
 
-        memo.put(&key, Some(b"rendered"), &[]).expect("put");
+        memo.put(&key, Some(b"rendered"), &[]);
+        assert!(memo.unsaved().is_empty());
         assert_eq!(
             memo.get(&key)
                 .expect("read")

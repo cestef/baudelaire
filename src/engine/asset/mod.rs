@@ -76,6 +76,8 @@ pub struct Processed {
     /// Script sources dropped only because bundling is off, for the caller to
     /// say so: nothing about the file itself marks it as an input.
     pub unbundled: Vec<String>,
+    /// Memo writes that failed after their output was produced.
+    pub unsaved: Vec<crate::error::BaudelaireErrorKind>,
 }
 
 /// An asset the build provides itself, named and digested but not yet on disk:
@@ -167,19 +169,22 @@ impl<'a> Assets<'a> {
     /// and a rename there is a window where the site has no assets at all, and
     /// a build that dies in it leaves every asset URL a 404 until the next
     /// build that gets all the way through.
-    pub fn publish(&self) -> Result<()> {
+    ///
+    /// The tree moved aside is removed once the new one is live; failing that
+    /// is warned about, since what is served is already right.
+    pub fn publish(&self, ui: &crate::ui::Ui) -> Result<()> {
         let dist = fs::Root::open(&self.config.paths.dist)?;
         let served = self.config.asset_name();
         let staged = self.config.asset_staging_name();
         let aside = self.config.asset_replaced_name();
-        if !dist.exists(&staged) {
-            if dist.exists(served) {
+        if !dist.exists(&staged)? {
+            if dist.exists(served)? {
                 dist.remove_dir_all(served)?;
             }
             return Ok(());
         }
         fs::present(dist.remove_dir_all(&aside))?;
-        if dist.exists(served) {
+        if dist.exists(served)? {
             dist.rename(served, &dist, &aside)?;
         }
         if let Err(cause) = dist.rename(&staged, &dist, served) {
@@ -188,7 +193,9 @@ impl<'a> Assets<'a> {
                 Err(undo) => Unrestored::new(Step::PublishAssets, cause, undo).into(),
             });
         }
-        fs::present(dist.remove_dir_all(&aside))?;
+        if let Err(source) = fs::present(dist.remove_dir_all(&aside)) {
+            ui.warn(crate::error::warning::AsideKept { source });
+        }
         Ok(())
     }
 
@@ -215,6 +222,7 @@ impl<'a> Assets<'a> {
             .collect();
         self.generated(&sources, &mut out)?;
         if sources.is_empty() {
+            out.unsaved = self.memo.unsaved();
             return Ok(out);
         }
         let handlers = builtin();
@@ -254,6 +262,7 @@ impl<'a> Assets<'a> {
                 self.phase(Phase::Bundle, &handlers, &mut buckets, &ctx, &mut out)?;
             }
         }
+        out.unsaved = self.memo.unsaved();
         Ok(out)
     }
 
@@ -323,7 +332,7 @@ impl<'a> Assets<'a> {
     }
 
     /// The `tsconfig.json` this build does not apply though it once would have.
-    pub fn unpinned(&self) -> Option<PathBuf> {
+    pub fn unpinned(&self) -> std::result::Result<Option<PathBuf>, crate::error::FsError> {
         self.config.unpinned()
     }
 
@@ -441,7 +450,7 @@ impl<'a> Assets<'a> {
         let Produced { bytes, map } = handler.render(source, map, ctx)?;
         let variants = handler.variants(source, ctx)?;
         if let Some(key) = &key {
-            self.memo.put(key, bytes.as_deref(), &variants)?;
+            self.memo.put(key, bytes.as_deref(), &variants);
         }
         Ok(Render {
             rel,

@@ -76,7 +76,7 @@ impl Init {
             "baudelaire serve".cyan()
         ));
         if let Some(spec) = &start.theme {
-            Placement::of(spec, &target).settle(ui, &target)?;
+            Placement::of(spec, &target)?.settle(ui, &target)?;
         }
         if let Some(settings) = settings {
             settings.render(ui);
@@ -223,15 +223,15 @@ impl<'a> Placement<'a> {
     /// Read the spec against what the freshly scaffolded project holds. A
     /// package spec (`@local/name:1.0.0`) is resolved from a package directory
     /// rather than the project, so it is nothing this can check.
-    fn of(spec: &'a str, target: &Path) -> Self {
-        if spec.starts_with('@') || crate::fs::is_dir(target.join(spec)) {
-            return Self::Resolved;
+    fn of(spec: &'a str, target: &Path) -> Result<Self> {
+        if spec.starts_with('@') || crate::fs::is_dir(target.join(spec))? {
+            return Ok(Self::Resolved);
         }
         #[cfg(feature = "themes")]
         if let Some(theme) = crate::theme::Bundled::named_by(spec) {
-            return Self::Shipped(spec, theme);
+            return Ok(Self::Shipped(spec, theme));
         }
-        Self::Missing(spec)
+        Ok(Self::Missing(spec))
     }
 
     /// Write what can be written, and say what cannot; the signature is the
@@ -444,7 +444,7 @@ mod start_tests {
             assert_eq!(spec, format!("themes/{}", theme.name));
             assert!(
                 matches!(
-                    super::Placement::of(&spec, target.path()),
+                    super::Placement::of(&spec, target.path()).unwrap(),
                     super::Placement::Shipped(..)
                 ),
                 "`{spec}` has to be one this binary writes"

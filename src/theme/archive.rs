@@ -234,13 +234,13 @@ impl Source for Archive {
 
     /// An http URL naming an archive. The suffix is what distinguishes it from
     /// a repository URL, which is otherwise spelled the same way.
-    fn parse(&self, spec: &str) -> Option<Origin> {
+    fn parse(&self, spec: &str) -> Result<Option<Origin>> {
         let http = spec.starts_with("https://") || spec.starts_with("http://");
         let archive = Self::SUFFIXES.iter().any(|suffix| spec.ends_with(suffix));
-        (http && archive).then(|| Origin::Archive {
+        Ok((http && archive).then(|| Origin::Archive {
             url: spec.to_owned(),
             subdir: None,
-        })
+        }))
     }
 
     fn owns(&self, origin: &Origin) -> bool {
@@ -377,10 +377,15 @@ mod tests {
 
     #[test]
     fn an_archive_is_claimed_by_its_suffix() {
-        assert!(Archive.parse("https://x.dev/plume-1.0.0.tar.gz").is_some());
-        assert!(Archive.parse("https://x.dev/plume.zip").is_some());
-        assert!(Archive.parse("https://x.dev/plume.git").is_none());
-        assert!(Archive.parse("./plume.zip").is_none());
+        assert!(
+            Archive
+                .parse("https://x.dev/plume-1.0.0.tar.gz")
+                .unwrap()
+                .is_some()
+        );
+        assert!(Archive.parse("https://x.dev/plume.zip").unwrap().is_some());
+        assert!(Archive.parse("https://x.dev/plume.git").unwrap().is_none());
+        assert!(Archive.parse("./plume.zip").unwrap().is_none());
     }
 
     #[test]

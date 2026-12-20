@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 use crate::codegen::Value;
 use crate::config::Config;
-use crate::error::ClockError;
 use crate::generated::{File, Generated};
 use crate::render::AssetMap;
 use crate::world::BuildContext;
@@ -34,7 +33,7 @@ impl Declarations {
     /// The declarations for `config`'s project. The data-shaped modules are
     /// typed from the config rather than the page set, so a project that has
     /// never been built still gets its own keys.
-    pub fn of(config: &Config) -> Result<Self, ClockError> {
+    pub fn of(config: &Config) -> crate::error::Result<Self> {
         let context = Value::from(&BuildContext::of(config)?);
         Ok(Self::from(&ModuleCx {
             config,

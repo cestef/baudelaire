@@ -60,7 +60,7 @@ impl TailwindSheet {
     /// The files one `scan` entry names: itself, if it is a file, and otherwise
     /// everything under it. A missing entry names nothing.
     fn read(path: &Path, config: &Config) -> Result<Vec<String>> {
-        if fs::is_file(path) {
+        if fs::is_file(path)? {
             return Ok(Self::utf8(fs::read_to_string(path))?.into_iter().collect());
         }
         let Some(root) = fs::present(fs::Root::open(path))? else {

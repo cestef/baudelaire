@@ -52,12 +52,16 @@ impl<'a> Beneath<'a> {
 
     /// `above` holds the resolved paths of the directories being descended
     /// through; a dangling link is listed as a file, as the reader that opens it
-    /// reports it better than the walk could.
+    /// reports it better than the walk could, and a directory removed while the
+    /// walk runs (a rebuild under `serve`) holds nothing.
     fn descend(&self, dir: &Path, above: &mut Vec<PathBuf>, tree: &mut Tree) -> Result<()> {
-        for path in self.root.entries(dir)? {
+        let Some(entries) = super::present(self.root.entries(dir))? else {
+            return Ok(());
+        };
+        for path in entries {
             match self.root.metadata(&path) {
                 Err(error) if error.escaped() => {}
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(error) if !error.absent() => {
                     return Err(error.into());
                 }
                 Ok(meta) if meta.is_dir() => {
@@ -66,7 +70,9 @@ impl<'a> Beneath<'a> {
                     {
                         continue;
                     }
-                    let real = self.root.canonicalize(&path)?;
+                    let Some(real) = super::present(self.root.canonicalize(&path))? else {
+                        continue;
+                    };
                     if above.contains(&real) {
                         continue;
                     }

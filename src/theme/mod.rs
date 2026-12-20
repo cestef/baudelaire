@@ -10,7 +10,6 @@
 //! Everything a theme provides is a default: the project's file at the same
 //! relative path wins, and its config wins key by key.
 
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -117,12 +116,7 @@ impl Theme {
         let rel = Contained::new(path).ok_or_else(|| ThemeError::outside(path))?;
         let root = match Root::open(rel.under(project)) {
             Ok(root) => root,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) =>
-            {
+            Err(error) if error.absent() => {
                 return Err(ThemeError::missing(path).into());
             }
             Err(error) => return Err(error.into()),
@@ -179,14 +173,14 @@ impl Theme {
     pub fn config(&self) -> Result<Option<(PathBuf, String)>> {
         match self.root.read_to_string(Self::CONFIG) {
             Ok(text) => Ok(Some((self.root.display(Self::CONFIG), text))),
-            Err(error) if error.escaped() || error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) if error.escaped() || error.absent() => Ok(None),
             Err(error) => Err(error.into()),
         }
     }
 
     /// Whether the theme carries `templates/<file>`.
-    pub fn has_template(&self, file: &str) -> bool {
-        self.root.is_file(Path::new(Self::TEMPLATES).join(file))
+    pub fn has_template(&self, file: &str) -> Result<bool> {
+        Ok(self.root.is_file(Path::new(Self::TEMPLATES).join(file))?)
     }
 
     /// The Typst import root a layout import of this theme is written against.
@@ -252,7 +246,7 @@ mod tests {
         let tmp = project();
         crate::fs::write(tmp.path().join("themes/plume/templates/page.typ"), "").expect("write");
         let theme = Theme::resolve("themes/plume", tmp.path(), None).expect("theme");
-        assert!(theme.has_template("page.typ"));
-        assert!(!theme.has_template("post.typ"));
+        assert!(theme.has_template("page.typ").unwrap());
+        assert!(!theme.has_template("post.typ").unwrap());
     }
 }

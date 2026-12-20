@@ -8,8 +8,9 @@ use parking_lot::Mutex;
 
 use crate::graph::Hash;
 
-/// A concurrent path-to-digest cache, valid for one build; an unreadable file
-/// is memoized as `None` rather than re-stat'd per page.
+/// A concurrent path-to-digest cache, valid for one build; an absent file is
+/// memoized as `None` rather than re-stat'd per page, and a file that cannot be
+/// read is not memoized at all.
 #[derive(Default)]
 pub struct FileDigests {
     map: Mutex<HashMap<PathBuf, Option<Hash>>>,
@@ -17,12 +18,12 @@ pub struct FileDigests {
 
 impl FileDigests {
     /// The content hash of `path`, computed once and reused.
-    pub fn of(&self, path: &Path) -> Option<Hash> {
+    pub fn of(&self, path: &Path) -> Result<Option<Hash>, crate::error::FsError> {
         if let Some(hash) = self.map.lock().get(path) {
-            return *hash;
+            return Ok(*hash);
         }
-        let hash = Hash::of_file(path);
+        let hash = Hash::of_file(path)?;
         self.map.lock().insert(path.to_owned(), hash);
-        hash
+        Ok(hash)
     }
 }

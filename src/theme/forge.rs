@@ -178,15 +178,14 @@ impl Source for Repository {
     ///
     /// Must be offered a spec after the archive source, which claims the URLs
     /// that name an archive directly.
-    fn parse(&self, spec: &str) -> Option<Origin> {
+    fn parse(&self, spec: &str) -> Result<Option<Origin>> {
         let (repo, r#ref) = Self::split(spec);
-        Self::named(repo)?;
-        Some(Origin::Forge {
+        Ok(Self::named(repo).map(|_| Origin::Forge {
             repo: repo.to_owned(),
             r#ref: r#ref.map(ToOwned::to_owned),
             resolved: None,
             subdir: None,
-        })
+        }))
     }
 
     fn owns(&self, origin: &Origin) -> bool {
@@ -293,13 +292,14 @@ mod tests {
             "gh:cestef/plume/themes/x",
             "nope:cestef/plume",
         ] {
-            assert!(Repository.parse(spec).is_none(), "{spec}");
+            assert!(Repository.parse(spec).unwrap().is_none(), "{spec}");
         }
     }
 
     #[test]
     fn a_ref_is_split_off_the_spec() {
-        let Some(Origin::Forge { repo, r#ref, .. }) = Repository.parse("gh:cestef/plume#v1.2.0")
+        let Some(Origin::Forge { repo, r#ref, .. }) =
+            Repository.parse("gh:cestef/plume#v1.2.0").unwrap()
         else {
             panic!("not a repository");
         };

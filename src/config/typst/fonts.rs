@@ -29,11 +29,16 @@ impl FontConfig {
     /// The first declared directory that is not one, resolved against `root`.
     /// A scan of a path that is not there yields no faces and says nothing, so
     /// the caller must turn this into an error before anything compiles.
-    pub fn missing(&self, root: &std::path::Path) -> Option<&std::path::Path> {
-        self.paths
-            .iter()
-            .find(|dir| !crate::fs::is_dir(root.join(dir)))
-            .map(PathBuf::as_path)
+    pub fn missing(
+        &self,
+        root: &std::path::Path,
+    ) -> Result<Option<&std::path::Path>, crate::error::FsError> {
+        for dir in &self.paths {
+            if !crate::fs::is_dir(root.join(dir))? {
+                return Ok(Some(dir));
+            }
+        }
+        Ok(None)
     }
 }
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::content::{Page, Verbatim};
 use crate::engine::layers::Layers;
-use crate::error::Result;
+use crate::error::{FsError, Op, Result};
 use crate::fs::Root;
 use crate::theme::Theme;
 
@@ -31,6 +31,8 @@ pub struct Copied {
     pub count: usize,
     pub bytes: u64,
     pub paths: Vec<PathBuf>,
+    /// Copies that could not take their source's time, for the caller to warn.
+    pub unstamped: Vec<FsError>,
 }
 
 impl Static {
@@ -71,7 +73,7 @@ impl Static {
                 .output
                 .strip_prefix(self.dist.path())
                 .unwrap_or(&entry.output);
-            if let Some(name) = crate::fs::is_file(&entry.source)
+            if let Some(name) = crate::fs::is_file(&entry.source)?
                 .then(|| entry.source.file_name())
                 .flatten()
             {
@@ -104,7 +106,9 @@ impl Static {
         }
         from.copy(src, &self.dist, &dst)?;
         let meta = from.metadata(src)?;
-        self.stamp(&meta, &dst)?;
+        if let Err(error) = self.stamp(&meta, &dst) {
+            out.unstamped.push(error);
+        }
         out.count += 1;
         out.bytes += meta.len();
         Ok(())
@@ -135,11 +139,16 @@ impl Static {
     /// Give `dst` the source's mtime, so [`Static::current`] can compare the two
     /// directly; a copy keeps permissions but not timestamps. A platform
     /// without mtimes has nothing to give.
-    fn stamp(&self, source: &cap_std::fs::Metadata, dst: &Path) -> Result<()> {
-        let Ok(modified) = source.modified() else {
-            return Ok(());
-        };
-        Ok(self.dist.set_modified(dst, modified.into_std())?)
+    fn stamp(
+        &self,
+        source: &cap_std::fs::Metadata,
+        dst: &Path,
+    ) -> std::result::Result<(), FsError> {
+        match source.modified() {
+            Ok(modified) => self.dist.set_modified(dst, modified.into_std()),
+            Err(error) if error.kind() == std::io::ErrorKind::Unsupported => Ok(()),
+            Err(error) => Err(FsError::new(Op::Inspect, self.dist.display(dst), error)),
+        }
     }
 }
 
@@ -213,11 +222,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (src, dst) = roots(&tmp);
         crate::fs::write(tmp.path().join("secret"), "s3cret").unwrap();
-        std::os::unix::fs::symlink(tmp.path().join("secret"), tmp.path().join("src/leak")).unwrap();
+        crate::fs::symlink(tmp.path().join("secret"), tmp.path().join("src/leak")).unwrap();
 
         let refused = src.copy("leak", &dst, "leak").unwrap_err();
 
         assert!(refused.escaped(), "{refused}");
-        assert!(!dst.exists("leak"));
+        assert!(!dst.exists("leak").unwrap());
     }
 }

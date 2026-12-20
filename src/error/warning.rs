@@ -111,6 +111,21 @@ pub struct VcsUnrunnable {
     pub source: std::io::Error,
 }
 
+/// Whether a repository is already there could not be told, so none is made
+/// over what may be one.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("could not check for an existing {} repository, setup skipped", Code(.tool))]
+#[diagnostic(
+    code(baudelaire::vcs::unprobed),
+    severity(warning),
+    help("initialize the repository by hand; the project is scaffolded either way")
+)]
+pub struct VcsUnprobed {
+    pub tool: &'static str,
+    #[source]
+    pub source: crate::error::FsError,
+}
+
 /// Advice, not a warning: every symbol still resolves, and only the values are
 /// missing.
 #[derive(thiserror::Error, miette::Diagnostic, Debug)]
@@ -342,6 +357,24 @@ pub struct HostKeyUnsaved {
     pub cause: russh::keys::Error,
 }
 
+/// Every file is on the host by the time the session is torn down, so a
+/// teardown that fails changes nothing that was deployed.
+#[cfg(feature = "ssh")]
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("the SSH session to {} did not close cleanly", Code(.host))]
+#[diagnostic(
+    code(baudelaire::deploy::ssh::unclosed),
+    severity(warning),
+    help(
+        "nothing to redo: every file was uploaded, and the host may have closed the session first"
+    )
+)]
+pub struct SessionUnclosed {
+    pub host: String,
+    #[source]
+    pub cause: Box<BaudelaireErrorKind>,
+}
+
 #[derive(thiserror::Error, miette::Diagnostic, Debug)]
 #[error(
     "`{} init` failed, repository setup skipped{}",
@@ -417,6 +450,34 @@ pub struct ManifestUnreadable {
     pub path: PathBuf,
     #[source]
     pub source: serde_json::Error,
+}
+
+/// A cached page whose stored HTML could not be read is compiled again, so the
+/// output is right; the file in the way is what is worth reporting.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("{} cached page{} could not be read and {} compiled again", errors.len(), if errors.len() == 1 { "" } else { "s" }, if errors.len() == 1 { "was" } else { "were" })]
+#[diagnostic(
+    code(baudelaire::cache::unread),
+    severity(warning),
+    help("`baudelaire clean --cache` clears the store; check the cache directory's ownership")
+)]
+pub struct CacheUnread {
+    #[related]
+    pub errors: Vec<crate::error::FsError>,
+}
+
+/// Housekeeping after the output and the manifest are written: what it leaves
+/// behind is unreferenced, and the next build tries again.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("could not clear unused entries from the build cache")]
+#[diagnostic(
+    code(baudelaire::cache::unpruned),
+    severity(warning),
+    help("this run's output is complete; check the cache directory's ownership")
+)]
+pub struct CacheUnpruned {
+    #[source]
+    pub source: crate::error::FsError,
 }
 
 /// A cache that could not be written after the output it speeds up was already
@@ -659,4 +720,93 @@ pub struct RemoteListingPartial {
 )]
 pub struct UnpinnedTsconfig {
     pub path: PathBuf,
+}
+
+/// A copied file kept the time it was written rather than its source's, so the
+/// next build cannot tell it is current and copies it again; the output is right.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("{} copied file{} could not take {} source's time and will be copied again", errors.len(), if errors.len() == 1 { "" } else { "s" }, if errors.len() == 1 { "its" } else { "their" })]
+#[diagnostic(
+    code(baudelaire::statics::unstamped),
+    severity(warning),
+    help(
+        "the output is complete; a filesystem that refuses modification times costs a copy per build"
+    )
+)]
+pub struct Unstamped {
+    #[related]
+    pub errors: Vec<crate::error::FsError>,
+}
+
+/// An empty directory left in `dist` after its files were pruned: nothing is
+/// served from it, and the next build tries again.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("{} emptied director{} could not be removed from the output", errors.len(), if errors.len() == 1 { "y" } else { "ies" })]
+#[diagnostic(
+    code(baudelaire::prune::kept),
+    severity(warning),
+    help("the output is complete; check the ownership of the directories named")
+)]
+pub struct PruneKept {
+    #[related]
+    pub errors: Vec<crate::error::FsError>,
+}
+
+/// The tree an asset publish moved aside, left behind once the new one is
+/// live: the next build removes it before publishing.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("the replaced asset tree could not be removed after publishing")]
+#[diagnostic(
+    code(baudelaire::assets::aside),
+    severity(warning),
+    help("the new assets are live; the next build removes it, or fails saying why")
+)]
+pub struct AsideKept {
+    #[source]
+    pub source: crate::error::FsError,
+}
+
+/// Processed bytes whose memo entry could not be written: this build's output
+/// is right, and the next one processes them again.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("{} processed asset{} could not be remembered for the next build", errors.len(), if errors.len() == 1 { "" } else { "s" })]
+#[diagnostic(
+    code(baudelaire::cache::memo),
+    severity(warning),
+    help("this run's output is complete; check the cache directory's ownership")
+)]
+pub struct MemoUnsaved {
+    #[related]
+    pub errors: Vec<BaudelaireErrorKind>,
+}
+
+/// A response the dev server could not finish writing, for a reason other than
+/// the browser having gone away.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("could not answer {}", Code(.url))]
+#[diagnostic(code(baudelaire::serve::unsent), severity(warning))]
+pub struct ResponseUnsent {
+    pub url: String,
+    #[source]
+    pub source: std::io::Error,
+}
+
+/// An editor the dev server started whose exit could not be collected; it may
+/// linger as a zombie until `serve` exits.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("could not check on an editor this server started")]
+#[diagnostic(code(baudelaire::serve::unreaped), severity(warning))]
+pub struct EditorUnreaped {
+    #[source]
+    pub source: std::io::Error,
+}
+
+/// A changed path the dev server could not resolve, counted as a change: a
+/// rebuild that reads it says what is wrong, and one that does not costs a build.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("could not resolve a changed path; rebuilding to be safe")]
+#[diagnostic(code(baudelaire::serve::unresolved), severity(warning))]
+pub struct ChangeUnresolved {
+    #[source]
+    pub source: crate::error::FsError,
 }

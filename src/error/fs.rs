@@ -25,6 +25,7 @@ pub enum Op {
     Canonicalize,
     Enter,
     Escape,
+    Inspect,
 }
 
 impl Op {
@@ -43,6 +44,7 @@ impl Op {
             Self::Canonicalize => ("resolve", "resolve"),
             Self::Enter => ("enter directory", "enter_directory"),
             Self::Escape => ("resolve inside its directory", "escape"),
+            Self::Inspect => ("inspect", "inspect"),
         }
     }
 
@@ -152,6 +154,15 @@ impl FsError {
 
     pub fn kind(&self) -> io::ErrorKind {
         self.source.kind()
+    }
+
+    /// Whether the failure means the path is simply not there: nothing at it,
+    /// or a file where a directory on the way was expected.
+    pub fn absent(&self) -> bool {
+        matches!(
+            self.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        )
     }
 }
 

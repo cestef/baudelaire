@@ -47,18 +47,18 @@ pub(in crate::engine) struct Images<'a> {
 }
 
 impl<'a> Images<'a> {
-    pub fn new(config: &'a Config, root: &Path) -> Self {
-        Self {
+    pub fn new(config: &'a Config, root: &Path) -> Result<Self> {
+        Ok(Self {
             config,
             dir: config.asset_staging(),
             settings: config.assets.images.clone(),
             memo: crate::engine::asset::memo::Memo::new(config),
-            root: crate::fs::canonical(root),
+            root: crate::fs::canonical(root)?,
             seen: HashMap::new(),
             emitted: Emitted::new(config.base_path().to_owned()),
             count: 0,
             bytes: 0,
-        }
+        })
     }
 
     /// Copy every image in `refs`, skipping duplicates and warning on
@@ -84,6 +84,10 @@ impl<'a> Images<'a> {
     /// wins over an externalized image of the same name.
     fn add(&mut self, image: &ImageRef, ui: &Ui) -> Result<()> {
         let (data, cut) = self.rendered(image)?;
+        let unsaved = self.memo.unsaved();
+        if !unsaved.is_empty() {
+            ui.warn(crate::error::warning::MemoUnsaved { errors: unsaved });
+        }
         let hash = Hash::of_bytes(&data);
         match self.seen.get(&image.name) {
             Some((seen, _)) if *seen == hash => return Ok(()),
@@ -98,7 +102,7 @@ impl<'a> Images<'a> {
             None => {}
         }
         let dst = self.dir.join(&image.name);
-        if crate::fs::exists(&dst) {
+        if crate::fs::exists(&dst)? {
             ui.warn(ImageCollision {
                 name: image.name.clone(),
                 kept: self.relative(&dst),
@@ -112,7 +116,7 @@ impl<'a> Images<'a> {
         self.wrote(&image.name, &data);
         for (width, bytes) in cut {
             let name = ImageRef::variant(&image.name, width);
-            if crate::fs::exists(self.dir.join(&name)) {
+            if crate::fs::exists(self.dir.join(&name))? {
                 continue;
             }
             fs::write_all(self.dir.join(&name), &bytes)?;
@@ -164,7 +168,7 @@ impl<'a> Images<'a> {
                     bytes: Some(bytes.clone()),
                 })
                 .collect::<Vec<_>>(),
-        )?;
+        );
         Ok((primary, cut))
     }
 
@@ -219,7 +223,7 @@ mod tests {
             .join("photo.png")
             .to_string_lossy()
             .into_owned();
-        let mut images = Images::new(&config, Path::new("."));
+        let mut images = Images::new(&config, Path::new(".")).unwrap();
         images.wrote(&name, b"xy");
         let asked = config.asset_url(Path::new(&name));
         assert_eq!(

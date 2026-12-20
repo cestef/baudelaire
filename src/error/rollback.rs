@@ -13,6 +13,7 @@ pub enum Step {
     Build,
     PublishAssets,
     UploadFile,
+    WriteFile,
 }
 
 impl fmt::Display for Step {
@@ -21,6 +22,7 @@ impl fmt::Display for Step {
             Self::Build => "building the site",
             Self::PublishAssets => "publishing the assets",
             Self::UploadFile => "uploading a file",
+            Self::WriteFile => "writing a file",
         })
     }
 }
@@ -75,6 +77,13 @@ mod tests {
         );
 
         assert!(std::error::Error::source(&error).is_some());
-        assert_eq!(error.related().expect("related").count(), 1);
+        assert!(matches!(
+            &*error.cause,
+            crate::error::BaudelaireErrorKind::Fs(fs)
+                if fs.kind() == std::io::ErrorKind::PermissionDenied
+        ));
+        let undo: Vec<_> = error.related().expect("related").collect();
+        assert_eq!(undo.len(), 1);
+        assert!(undo[0].to_string().contains("aside"), "{}", undo[0]);
     }
 }

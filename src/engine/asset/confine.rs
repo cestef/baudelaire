@@ -9,7 +9,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use crate::config::{Config, Slashed};
-use crate::error::{AssetError, Result};
+use crate::error::{AssetError, BaudelaireErrorKind, Result};
 use crate::fs::{self, Root};
 use crate::theme::Theme;
 use crate::world::allowed::Allowed;
@@ -23,16 +23,16 @@ struct Anchor {
 }
 
 impl Anchor {
-    fn new(root: Arc<Root>) -> Self {
+    fn new(root: Arc<Root>) -> Result<Self> {
         let mut names: Vec<PathBuf> = [
             Confine::lexical(root.path()),
-            Some(fs::plain(fs::canonical(root.path()))),
+            Some(fs::plain(fs::canonical(root.path())?)),
         ]
         .into_iter()
         .flatten()
         .collect();
         names.dedup();
-        Self { root, names }
+        Ok(Self { root, names })
     }
 
     /// `path` relative to this directory, when it lies under it.
@@ -54,18 +54,30 @@ pub(super) enum Place<'a> {
     Outside,
 }
 
-/// The last path a compiler was refused, which one that swallows a hook's
-/// message is asked for afterwards.
+/// Why the last read a compiler asked for was refused or failed, which one
+/// that swallows a hook's message, or asks only yes-or-no, is asked afterwards.
 #[derive(Debug, Default)]
-pub(super) struct Refused(Mutex<Option<PathBuf>>);
+pub(super) struct Refused(Mutex<Option<BaudelaireErrorKind>>);
+
+/// What a compiler is handed in place of a reason [`Refused`] kept; the reason
+/// itself is reported once the compiler gives up.
+#[derive(Debug, thiserror::Error)]
+#[error("withheld by baudelaire, which reports why")]
+pub(super) struct Withheld;
 
 impl Refused {
-    fn note(&self, path: &Path) {
-        *self.0.lock() = Some(path.to_path_buf());
+    fn note(&self, why: impl Into<BaudelaireErrorKind>) {
+        *self.0.lock() = Some(why.into());
     }
 
-    /// The path refused since the last call, if any.
-    pub(super) fn take(&self) -> Option<PathBuf> {
+    /// Keep `why` and hand the compiler a [`Withheld`] for it.
+    pub(super) fn withhold(&self, why: impl Into<BaudelaireErrorKind>) -> Withheld {
+        self.note(why);
+        Withheld
+    }
+
+    /// The reason noted since the last call, if any.
+    pub(super) fn take(&self) -> Option<BaudelaireErrorKind> {
         self.0.lock().take()
     }
 
@@ -91,10 +103,10 @@ impl Confine {
         assets: Option<Arc<Root>>,
     ) -> Result<Self> {
         let project = Arc::new(Root::open(&config.root)?);
-        let allowed = Allowed::new(config, &fs::canonical(&config.root), theme)?;
+        let allowed = Allowed::new(config, &fs::canonical(&config.root)?, theme)?;
         Ok(Self {
-            theme: assets.map(Anchor::new),
-            project: Anchor::new(project),
+            theme: assets.map(Anchor::new).transpose()?,
+            project: Anchor::new(project)?,
             allowed,
         })
     }
@@ -135,61 +147,76 @@ impl Confine {
         })
     }
 
-    /// Whether `path` is a file this build may read. A project file that exists
-    /// but is not listed is noted in `refused`, so the compiler's own "not found"
-    /// can say why.
+    /// Whether `path` is a file this build may read.
     ///
-    /// The compiler asks a yes-or-no question here, so a failure to look is
-    /// `false`; the same walk fails the build's own discovery of that tree.
+    /// The compiler asks yes or no, so a project file that exists but is not
+    /// listed, and a failure to look, answer `false` and are noted in
+    /// `refused`, for the compiler's own "not found" to be replaced with why.
     #[cfg(feature = "sass")]
     pub(super) fn is_file(&self, path: &Path, refused: &Refused) -> bool {
-        match self.place(path) {
-            Ok(Place::Open(root, rel)) => root.is_file(rel),
-            Ok(Place::Unlisted(rel)) => {
-                if self.project.root.exists(rel) {
-                    refused.note(path);
+        let looked = match self.place(path) {
+            Ok(Place::Open(root, rel)) => root.is_file(rel).map_err(Into::into),
+            Ok(Place::Unlisted(rel)) => match self.project.root.exists(&rel) {
+                Ok(true) => {
+                    refused.note(AssetError::outside(Slashed(&rel)));
+                    Ok(false)
                 }
-                false
-            }
-            Ok(Place::Outside) | Err(_) => false,
-        }
+                other => other.map_err(Into::into),
+            },
+            Ok(Place::Outside) => Ok(false),
+            Err(error) => Err(error),
+        };
+        looked.unwrap_or_else(|why| {
+            refused.note(why);
+            false
+        })
     }
 
     /// [`is_file`](Self::is_file) for a directory, under the same contract.
     #[cfg(feature = "sass")]
-    pub(super) fn is_dir(&self, path: &Path) -> bool {
-        matches!(self.place(path), Ok(Place::Open(root, rel)) if root.is_dir(&rel))
+    pub(super) fn is_dir(&self, path: &Path, refused: &Refused) -> bool {
+        let looked = match self.place(path) {
+            Ok(Place::Open(root, rel)) => root.is_dir(&rel).map_err(Into::into),
+            Ok(Place::Unlisted(_) | Place::Outside) => Ok(false),
+            Err(error) => Err(error),
+        };
+        looked.unwrap_or_else(|why| {
+            refused.note(why);
+            false
+        })
     }
 
     /// The real path of the file `path` names, when it is one this build may
     /// read: the compiler resolves a sheet's own imports against it, so a linked
     /// sheet imports from beside its target, and two spellings are one module.
+    /// A failure to look is kept in `refused`, as [`Confine::read`] keeps one.
     #[cfg(feature = "sass")]
-    pub(super) fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        match self.place(path).map_err(io::Error::other)? {
+    pub(super) fn canonicalize(&self, path: &Path, refused: &Refused) -> io::Result<PathBuf> {
+        let withheld = |why: BaudelaireErrorKind| io::Error::other(refused.withhold(why));
+        match self.place(path).map_err(withheld)? {
             Place::Open(root, rel) => {
-                let target = root
-                    .canonicalize(&rel)
-                    .map_err(crate::error::FsError::into_source)?;
-                Ok(fs::plain(fs::canonical(root.path())).join(target))
+                let target = root.canonicalize(&rel).map_err(|e| withheld(e.into()))?;
+                let base = fs::canonical(root.path()).map_err(|e| withheld(e.into()))?;
+                Ok(fs::plain(base).join(target))
             }
             Place::Unlisted(_) | Place::Outside => Err(io::ErrorKind::NotFound.into()),
         }
     }
 
-    /// The bytes of `path`, or the refusal, noted in `refused`.
-    pub(super) fn read(&self, path: &Path, refused: &Refused) -> Result<Vec<u8>> {
-        match self.place(path)? {
-            Place::Open(root, rel) => Ok(root.read(rel)?),
-            Place::Unlisted(rel) => {
-                refused.note(path);
-                Err(AssetError::outside(Slashed(&rel)).into())
-            }
-            Place::Outside => {
-                refused.note(path);
-                Err(AssetError::outside(path.display()).into())
-            }
-        }
+    /// The bytes of `path`; whatever stops them is kept in `refused`, for a
+    /// compiler that would report a failed read in words of its own.
+    pub(super) fn read(
+        &self,
+        path: &Path,
+        refused: &Refused,
+    ) -> std::result::Result<Vec<u8>, Withheld> {
+        let read = match self.place(path) {
+            Ok(Place::Open(root, rel)) => root.read(rel).map_err(Into::into),
+            Ok(Place::Unlisted(rel)) => Err(AssetError::outside(Slashed(&rel)).into()),
+            Ok(Place::Outside) => Err(AssetError::outside(path.display()).into()),
+            Err(error) => Err(error),
+        };
+        read.map_err(|why: BaudelaireErrorKind| refused.withhold(why))
     }
 }
 

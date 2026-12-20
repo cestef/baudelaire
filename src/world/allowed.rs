@@ -35,13 +35,13 @@ pub(crate) struct Allowed {
 
 impl Allowed {
     pub(crate) fn new(config: &Config, root: &Path, theme: Option<&Theme>) -> Result<Self> {
-        let root = crate::fs::resolved(root);
+        let root = crate::fs::resolved(root)?;
         let trees: Vec<PathBuf> = config
             .paths
             .trees()
             .into_iter()
             .map(|(_, dir)| crate::fs::resolved(root.join(dir)))
-            .collect();
+            .collect::<std::result::Result<_, crate::error::FsError>>()?;
         let mut roots: Vec<PathBuf> = trees
             .iter()
             .filter_map(|tree| Self::within(&root, tree))
@@ -61,7 +61,7 @@ impl Allowed {
             return Err(crate::error::ThemeError::unread(path).into());
         }
         for path in config.sourced() {
-            let real = crate::fs::resolved(allowed.root.join(path));
+            let real = crate::fs::resolved(allowed.root.join(path))?;
             allowed.roots.extend(Self::within(&allowed.root, &real));
         }
         Ok(allowed)
@@ -121,7 +121,10 @@ impl Allowed {
     /// that stay in the project.
     fn links(&self) -> Result<Vec<PathBuf>> {
         let mut found = Vec::new();
-        for tree in self.trees.iter().filter(|tree| crate::fs::is_dir(tree)) {
+        for tree in &self.trees {
+            if !crate::fs::is_dir(tree)? {
+                continue;
+            }
             let links = Walk::new(tree)
                 .skipping(|dir| {
                     self.theme
@@ -130,7 +133,7 @@ impl Allowed {
                 })
                 .links()?;
             for path in links {
-                found.extend(Self::within(&self.root, &crate::fs::canonical(&path)));
+                found.extend(Self::within(&self.root, &crate::fs::canonical(&path)?));
             }
         }
         Ok(found)

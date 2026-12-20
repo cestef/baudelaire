@@ -59,24 +59,22 @@ impl Lock {
     /// `None` for a theme nothing installed, which every reader treats as
     /// "every file is the author's".
     pub fn read(root: &Root) -> Result<Option<Self>> {
-        let bytes = crate::fs::present(root.read(Self::FILE)).map_err(ThemeError::confined)?;
-        Ok(bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+        let Some(bytes) =
+            crate::fs::present(root.read(Self::FILE)).map_err(ThemeError::confined)?
+        else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|why| ThemeError::record(&root.display(Self::FILE), why).into())
     }
 
     /// The copy at `dir` and the record it holds, `None` for a directory with
     /// neither.
     pub fn at(dir: &Path) -> Result<Option<(Root, Self)>> {
-        let opened = match Root::open(dir) {
-            Ok(root) => root,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                return Ok(None);
-            }
-            Err(error) => return Err(ThemeError::confined(error)),
+        let Some(opened) = crate::fs::present(Root::open(dir)).map_err(ThemeError::confined)?
+        else {
+            return Ok(None);
         };
         Ok(Self::read(&opened)?.map(|lock| (opened, lock)))
     }
@@ -103,7 +101,8 @@ impl Lock {
             };
             let state = match root.read(inside.path()) {
                 Err(error) if error.escaped() => State::Foreign,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => State::Gone,
+                Err(error) if error.absent() => State::Gone,
+                Err(error) if error.kind() == std::io::ErrorKind::IsADirectory => State::Edited,
                 Err(error) => return Err(ThemeError::confined(error)),
                 Ok(bytes) if Hash::of_bytes(&bytes).hex() == *digest => State::Pristine,
                 Ok(_) => State::Edited,
@@ -129,7 +128,7 @@ impl Lock {
     pub fn uninstall(dir: &Path, force: bool) -> Result<Vec<Tracked>> {
         let not_installed = || ThemeError::not_installed(&dir.display().to_string());
         let root = match Root::open(dir) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error) if error.absent() => {
                 return Err(not_installed().into());
             }
             other => other.map_err(ThemeError::confined)?,
@@ -200,7 +199,7 @@ impl Fetched {
         let mut written = Vec::new();
         for (rel, contents) in &self.files {
             let inside = Self::inside(root, rel)?;
-            if root.exists(inside) {
+            if root.exists(inside).map_err(ThemeError::confined)? {
                 continue;
             }
             Self::place(root, inside, contents)?;
@@ -250,18 +249,16 @@ impl Fetched {
                 .collect());
         };
         let mut tracked = lock.state(root)?;
-        tracked.extend(
-            self.paths()
-                .filter(|rel| !lock.claims(rel))
-                .map(|rel| Tracked {
-                    rel: rel.to_path_buf(),
-                    state: if root.exists(rel) {
-                        State::Yours
-                    } else {
-                        State::Added
-                    },
-                }),
-        );
+        for rel in self.paths().filter(|rel| !lock.claims(rel)) {
+            tracked.push(Tracked {
+                rel: rel.to_path_buf(),
+                state: if root.exists(rel).map_err(ThemeError::confined)? {
+                    State::Yours
+                } else {
+                    State::Added
+                },
+            });
+        }
         tracked.sort_by(|a, b| a.rel.cmp(&b.rel));
         Ok(tracked)
     }
@@ -327,6 +324,41 @@ mod tests {
     }
 
     /// A file kept *because* it was edited is still the author's on the next
+    #[test]
+    fn a_lock_that_does_not_parse_is_named_not_ignored() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("albatros");
+        albatros().install(&at(&dir)).expect("install");
+        crate::fs::write(dir.join(Lock::FILE), "{ not json").expect("corrupt");
+
+        let error = Lock::read(&at(&dir)).expect_err("a corrupt record is an error");
+
+        assert!(matches!(
+            error,
+            crate::error::BaudelaireErrorKind::Theme(crate::error::ThemeError::Record { .. })
+        ));
+    }
+
+    #[test]
+    fn a_directory_where_a_tracked_file_was_is_the_authors() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("albatros");
+        let theme = albatros();
+        theme.install(&at(&dir)).expect("install");
+        crate::fs::remove_file(dir.join("assets/style.css")).expect("remove");
+        crate::fs::create_dir_all(dir.join("assets/style.css")).expect("mkdir");
+
+        let root = at(&dir);
+        let lock = Lock::read(&root).expect("read").expect("recorded");
+        let tracked = theme.state(&root, Some(&lock)).expect("state");
+
+        assert!(
+            tracked
+                .iter()
+                .any(|t| t.rel.as_os_str() == "assets/style.css" && t.state == State::Edited)
+        );
+    }
+
     /// update.
     #[test]
     fn a_second_update_still_keeps_an_edit() {
@@ -358,15 +390,15 @@ mod tests {
         let dir = tmp.path().join("themes/albatros");
         albatros().install(&at(&checkout)).expect("install");
         crate::fs::create_dir_all(tmp.path().join("themes")).expect("mkdir");
-        std::os::unix::fs::symlink(&checkout, &dir).expect("link");
+        crate::fs::symlink(&checkout, &dir).expect("link");
 
         Lock::uninstall(&dir, true).expect("remove");
 
         assert!(
-            crate::fs::is_dir(&checkout),
+            crate::fs::is_dir(&checkout).unwrap(),
             "the link's target is not the theme's to delete"
         );
-        assert!(dir.is_symlink());
+        assert!(crate::fs::is_symlink(&dir).unwrap());
     }
 
     #[test]
@@ -382,7 +414,7 @@ mod tests {
         let victim = outside.join("style.css");
         crate::fs::write(&victim, b"precious").expect("write");
         crate::fs::remove_dir_all(dir.join("assets")).expect("rm assets");
-        std::os::unix::fs::symlink(&outside, dir.join("assets")).expect("link");
+        crate::fs::symlink(&outside, dir.join("assets")).expect("link");
 
         theme.update(&at(&dir), true).expect("update");
         Lock::uninstall(&dir, true).expect("remove");

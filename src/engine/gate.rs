@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::{BundleFormat, Config};
+use crate::error::Result;
 use crate::error::warning::{FeatureMissing, SettingInert};
 
 /// One optional capability, the config that asks for it, and what a binary
@@ -18,8 +19,8 @@ pub(crate) struct Gate {
     compiled: bool,
     /// The config that asks for it, as the author writes it in `config.kdl`.
     setting: &'static str,
-    /// Whether this site asked.
-    asked: fn(&Config) -> bool,
+    /// Whether this site asked; a probe of the tree that cannot look fails.
+    asked: fn(&Config) -> Result<bool>,
     /// What the build produces instead.
     effect: &'static str,
     /// Whether this capability is what rewrites the references *inside* the
@@ -41,7 +42,7 @@ const GATES: &[Gate] = &[
         cargo: "css",
         compiled: cfg!(feature = "css"),
         setting: "assets { minify }",
-        asked: |config| config.assets.minify.css(),
+        asked: |config| Ok(config.assets.minify.css()),
         effect: "stylesheets are copied unminified",
         rewrites: false,
     },
@@ -49,7 +50,7 @@ const GATES: &[Gate] = &[
         cargo: "css",
         compiled: cfg!(feature = "css"),
         setting: "assets { targets }",
-        asked: |config| config.assets.targets.any(),
+        asked: |config| Ok(config.assets.targets.any()),
         effect: "stylesheets are copied as written, un-downlevelled and unprefixed",
         rewrites: false,
     },
@@ -57,7 +58,7 @@ const GATES: &[Gate] = &[
         cargo: "css",
         compiled: cfg!(feature = "css"),
         setting: "assets { fingerprint }",
-        asked: |config| config.assets.fingerprint,
+        asked: |config| Ok(config.assets.fingerprint),
         effect: "asset filenames are left unhashed, since the `url()` and `@import` references inside stylesheets cannot be rewritten to match",
         rewrites: true,
     },
@@ -65,7 +66,7 @@ const GATES: &[Gate] = &[
         cargo: "css",
         compiled: cfg!(feature = "css"),
         setting: "assets { sourcemap }",
-        asked: |config| config.assets.sourcemap.styles.wanted(),
+        asked: |config| Ok(config.assets.sourcemap.styles.wanted()),
         effect: "no source map is written beside a processed stylesheet",
         rewrites: false,
     },
@@ -81,7 +82,7 @@ const GATES: &[Gate] = &[
         cargo: "js",
         compiled: cfg!(feature = "js"),
         setting: "assets { bundle }",
-        asked: |config| config.assets.bundle,
+        asked: |config| Ok(config.assets.bundle),
         effect: "JavaScript is copied verbatim with its imports unresolved, and TypeScript is not published at all",
         rewrites: false,
     },
@@ -89,7 +90,7 @@ const GATES: &[Gate] = &[
         cargo: "tailwind",
         compiled: cfg!(feature = "tailwind"),
         setting: "assets { tailwind }",
-        asked: |config| config.assets.tailwind.enabled,
+        asked: |config| Ok(config.assets.tailwind.enabled),
         effect: "no utility stylesheet is generated, and the pages that link one get no rules for the classes they carry",
         rewrites: false,
     },
@@ -97,7 +98,7 @@ const GATES: &[Gate] = &[
         cargo: "images",
         compiled: cfg!(feature = "images"),
         setting: "assets { images { optimize } }",
-        asked: |config| config.assets.images.optimize.any(),
+        asked: |config| Ok(config.assets.images.optimize.any()),
         effect: "PNG and JPEG assets are copied unoptimized",
         rewrites: false,
     },
@@ -105,7 +106,7 @@ const GATES: &[Gate] = &[
         cargo: "images",
         compiled: cfg!(feature = "images"),
         setting: "assets { images { responsive } }",
-        asked: |config| config.assets.images.responsive.enabled,
+        asked: |config| Ok(config.assets.images.responsive.enabled),
         effect: "no width variants are written and no `srcset` is emitted",
         rewrites: false,
     },
@@ -113,7 +114,7 @@ const GATES: &[Gate] = &[
         cargo: "cards",
         compiled: cfg!(feature = "cards"),
         setting: "artifacts { cards }",
-        asked: |config| config.artifacts.cards.enabled,
+        asked: |config| Ok(config.artifacts.cards.enabled),
         effect: "no social card is rendered",
         rewrites: false,
     },
@@ -121,7 +122,7 @@ const GATES: &[Gate] = &[
         cargo: "pdf",
         compiled: cfg!(feature = "pdf"),
         setting: "artifacts { pdf }",
-        asked: |config| config.artifacts.pdf.enabled(),
+        asked: |config| Ok(config.artifacts.pdf.enabled()),
         effect: "no PDF is written beside a page, and nothing links to one",
         rewrites: false,
     },
@@ -129,7 +130,7 @@ const GATES: &[Gate] = &[
         cargo: "pdf",
         compiled: cfg!(feature = "pdf"),
         setting: "artifacts { bundles { formats \"pdf\" } }",
-        asked: |config| Gate::bundles(config, BundleFormat::Pdf),
+        asked: |config| Ok(Gate::bundles(config, BundleFormat::Pdf)),
         effect: "no PDF is written for that bundle",
         rewrites: false,
     },
@@ -137,7 +138,7 @@ const GATES: &[Gate] = &[
         cargo: "epub",
         compiled: cfg!(feature = "epub"),
         setting: "artifacts { bundles { formats \"epub\" } }",
-        asked: |config| Gate::bundles(config, BundleFormat::Epub),
+        asked: |config| Ok(Gate::bundles(config, BundleFormat::Epub)),
         effect: "no EPUB is written for that bundle",
         rewrites: false,
     },
@@ -145,7 +146,7 @@ const GATES: &[Gate] = &[
         cargo: "ssh",
         compiled: cfg!(feature = "ssh"),
         setting: Gate::SSH,
-        asked: |config| config.deploy.ssh.is_some(),
+        asked: |config| Ok(config.deploy.ssh.is_some()),
         effect: "the SSH destination is skipped",
         rewrites: false,
     },
@@ -153,7 +154,7 @@ const GATES: &[Gate] = &[
         cargo: "announce",
         compiled: cfg!(feature = "announce"),
         setting: "announce { standard }",
-        asked: |config| config.announce.standard.is_some(),
+        asked: |config| Ok(config.announce.standard.is_some()),
         effect: "no verification artifacts are emitted and `announce` is unavailable",
         rewrites: false,
     },
@@ -354,51 +355,52 @@ impl Gate {
             .any(|(_, bundle)| bundle.enabled() && bundle.formats().contains(&format))
     }
 
-    /// Every file under `dir`, or none when it is missing or unreadable: a
-    /// probe answers "is there one", and a failed read finds nothing to lose.
-    fn files(dir: &Path) -> Vec<PathBuf> {
-        crate::fs::Root::open(dir)
-            .ok()
-            .and_then(|root| root.beneath().files().ok())
-            .unwrap_or_default()
+    /// Every file under `dir`, or none when it is missing.
+    fn files(dir: &Path) -> Result<Vec<PathBuf>> {
+        crate::fs::present(crate::fs::Root::open(dir))?
+            .map_or_else(|| Ok(Vec::new()), |root| root.beneath().files())
     }
 
     /// Whether this site has markdown pages to lose: the capability is on and
     /// at least one `.md` file sits under the content tree. A filesystem probe
     /// rather than a config read, because a markdown page asks for nothing: it
     /// is a file.
-    fn markdown(config: &Config) -> bool {
-        config.content.markdown.enabled
-            && Self::files(&config.paths.content)
-                .iter()
-                .any(|path| Config::has_ext(path, Config::MARKDOWN))
+    fn markdown(config: &Config) -> Result<bool> {
+        if !config.content.markdown.enabled {
+            return Ok(false);
+        }
+        Ok(Self::files(&config.paths.content)?
+            .iter()
+            .any(|path| Config::has_ext(path, Config::MARKDOWN)))
     }
 
     /// Whether this site has a Sass source to lose, probed the way
     /// [`Gate::markdown`] probes the content tree. The theme's tree is not
     /// walked: a theme states the binary it needs.
-    fn sass(config: &Config) -> bool {
-        Self::files(&config.paths.assets)
+    fn sass(config: &Config) -> Result<bool> {
+        Ok(Self::files(&config.paths.assets)?
             .iter()
-            .any(|path| Config::SASS.iter().any(|ext| Config::has_ext(path, ext)))
+            .any(|path| Config::SASS.iter().any(|ext| Config::has_ext(path, ext))))
     }
 
     /// Walk the table once against a site's config: name every capability it
     /// asked for that this binary lacks, and turn `assets { fingerprint }` off
     /// when what would have kept it honest is missing. Applied before anything
     /// reads the config, so the whole build agrees on one answer.
-    pub(super) fn resolve(mut config: Config) -> (Config, Vec<FeatureMissing>) {
-        let missing: Vec<&Self> = GATES
-            .iter()
-            .filter(|gate| !gate.compiled && (gate.asked)(&config))
-            .collect();
+    pub(super) fn resolve(mut config: Config) -> Result<(Config, Vec<FeatureMissing>)> {
+        let mut missing: Vec<&Self> = Vec::new();
+        for gate in GATES.iter().filter(|gate| !gate.compiled) {
+            if (gate.asked)(&config)? {
+                missing.push(gate);
+            }
+        }
         if missing.iter().any(|gate| gate.rewrites) {
             config.assets.fingerprint = false;
         }
-        (
+        Ok((
             config,
             missing.into_iter().map(FeatureMissing::from).collect(),
-        )
+        ))
     }
 }
 
@@ -425,7 +427,7 @@ mod tests {
     fn fingerprinting_without_the_stylesheet_rewriter_is_turned_off_and_reported() {
         let asked = config("assets { fingerprint #true }");
         assert!(asked.assets.fingerprint, "the site asked for it");
-        let (resolved, gaps) = Gate::resolve(asked);
+        let (resolved, gaps) = Gate::resolve(asked).unwrap();
         assert_eq!(
             resolved.assets.fingerprint,
             cfg!(feature = "css"),
@@ -486,7 +488,7 @@ mod tests {
 
     #[test]
     fn a_site_asking_for_nothing_optional_is_untouched() {
-        let (resolved, gaps) = Gate::resolve(config(""));
+        let (resolved, gaps) = Gate::resolve(config("")).unwrap();
         assert!(!resolved.assets.fingerprint);
         assert!(gaps.is_empty());
     }
@@ -501,12 +503,12 @@ mod tests {
             config.paths.content.clone_from(&content);
             config
         };
-        assert!(!Gate::markdown(&site("")));
+        assert!(!Gate::markdown(&site("")).unwrap());
         crate::fs::write(content.join("posts/a.typ"), "= a\n").expect("typst page");
-        assert!(!Gate::markdown(&site("")));
+        assert!(!Gate::markdown(&site("")).unwrap());
         crate::fs::write(content.join("posts/b.md"), "# b\n").expect("markdown page");
-        assert!(Gate::markdown(&site("")));
-        assert!(!Gate::markdown(&site("content { markdown #false }")));
+        assert!(Gate::markdown(&site("")).unwrap());
+        assert!(!Gate::markdown(&site("content { markdown #false }")).unwrap());
     }
 
     #[test]

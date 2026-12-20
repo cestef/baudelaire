@@ -124,13 +124,13 @@ impl Source for Shelf {
 
     /// A bare name, and only one the binary carries: an unrecognised word has
     /// to fall through to the sources that fetch rather than be rejected here.
-    fn parse(&self, spec: &str) -> Option<Origin> {
-        BUNDLED
+    fn parse(&self, spec: &str) -> Result<Option<Origin>> {
+        Ok(BUNDLED
             .iter()
             .find(|theme| theme.name == spec)
             .map(|theme| Origin::Bundled {
                 name: theme.name.to_owned(),
-            })
+            }))
     }
 
     fn owns(&self, origin: &Origin) -> bool {
@@ -162,7 +162,7 @@ mod tests {
                 .expect("install");
             assert!(!written.is_empty(), "{} wrote nothing", theme.name);
             assert!(
-                crate::fs::is_file(dir.join("theme.kdl")),
+                crate::fs::is_file(dir.join("theme.kdl")).unwrap(),
                 "{}: no theme.kdl",
                 theme.name
             );
@@ -186,9 +186,9 @@ mod tests {
         use super::Shelf;
         use crate::theme::Source;
 
-        assert!(Shelf.parse("albatros").is_some());
-        assert!(Shelf.parse("plume").is_none());
-        assert!(Shelf.parse("themes/albatros").is_none());
+        assert!(Shelf.parse("albatros").unwrap().is_some());
+        assert!(Shelf.parse("plume").unwrap().is_none());
+        assert!(Shelf.parse("themes/albatros").unwrap().is_none());
     }
 
     #[test]

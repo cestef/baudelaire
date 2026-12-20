@@ -212,12 +212,12 @@ impl Listing {
     /// Lower to a synthetic [`Page`] ready for the compile pipeline; its
     /// identity is namespaced by language, and its source path is absolute so
     /// the world can virtualize it, though no such file exists.
-    pub fn into_page(self, config: &Config) -> Page {
+    pub fn into_page(self, config: &Config) -> Result<Page, crate::error::FsError> {
         let lang = self.lang.clone().unwrap_or_else(|| config.lang.clone());
         let section = config.scope(&lang, &self.section);
-        let base = crate::fs::canonical(&config.paths.content);
+        let base = crate::fs::canonical(&config.paths.content)?;
         let source = base.join(&section).join(format!("{}.typ", self.slug));
-        Page::assemble(
+        Ok(Page::assemble(
             PageKey::new(&section, &self.slug),
             source,
             Frontmatter {
@@ -234,7 +234,7 @@ impl Listing {
             self.template.clone(),
             lang,
             config,
-        )
+        ))
     }
 
     /// The listing as a typst [`Value`], exposed to a bound template as

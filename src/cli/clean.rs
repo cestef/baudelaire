@@ -76,11 +76,18 @@ impl CleanArgs {
         root: &Path,
         interaction: &dyn crate::remote::Interaction,
     ) -> Result<()> {
-        let (dirs, refused): (Vec<PathBuf>, Vec<PathBuf>) = self
-            .targets(config)
-            .into_iter()
-            .filter(|dir| crate::fs::exists(dir))
-            .partition(|dir| Self::removable(dir, root));
+        let mut dirs = Vec::new();
+        let mut refused = Vec::new();
+        for dir in self.targets(config) {
+            if !crate::fs::exists(&dir)? {
+                continue;
+            }
+            if Self::removable(&dir, root)? {
+                dirs.push(dir);
+            } else {
+                refused.push(dir);
+            }
+        }
         for dir in refused {
             ui.warn(CleanRefused { dir });
         }
@@ -115,7 +122,7 @@ impl CleanArgs {
     fn config(cx: &Cx) -> Result<Config> {
         match cx.announced("cleaning") {
             Ok(config) => Ok(config),
-            Err(error) if crate::fs::exists(&cx.cli.global.config) => {
+            Err(error) if crate::fs::exists(&cx.cli.global.config)? => {
                 cx.ui.banner("cleaning");
                 cx.ui.warn(CleanDefaults {
                     errors: vec![error],
@@ -159,8 +166,8 @@ impl CleanArgs {
 
     /// Whether `dir` may be removed: it must not be the project root, nor an
     /// ancestor of it. A `dist` placed outside the project stays cleanable.
-    pub(super) fn removable(dir: &Path, root: &Path) -> bool {
-        !crate::fs::canonical(root).starts_with(crate::fs::canonical(dir))
+    pub(super) fn removable(dir: &Path, root: &Path) -> Result<bool> {
+        Ok(!crate::fs::canonical(root)?.starts_with(crate::fs::canonical(dir)?))
     }
 
     /// The directories to remove for this invocation: a full sweep clears the
@@ -236,7 +243,7 @@ mod tests {
         args.sweep(&ui, &config, tmp.path(), &Declines)
             .expect("a dry run removes nothing and fails at nothing");
         assert_eq!(ui.warnings(), 1);
-        assert!(crate::fs::is_dir(tmp.path().join("cache")));
+        assert!(crate::fs::is_dir(tmp.path().join("cache")).unwrap());
     }
 
     #[test]
@@ -246,6 +253,6 @@ mod tests {
         CleanArgs::default()
             .sweep(&ui, &config, tmp.path(), &Declines)
             .expect("a refusal is an answer, not a failure");
-        assert!(crate::fs::is_dir(tmp.path().join("cache")));
+        assert!(crate::fs::is_dir(tmp.path().join("cache")).unwrap());
     }
 }

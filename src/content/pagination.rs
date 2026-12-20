@@ -130,7 +130,7 @@ impl Generate for Pagination {
         for collection in ctx.collections {
             for lang in ctx.config.langs() {
                 if let Some(section) = Section::of(collection, ctx.config, lang) {
-                    section.build(&mut out);
+                    section.build(&mut out)?;
                 }
             }
         }
@@ -183,9 +183,9 @@ impl<'a> Section<'a> {
 
     /// Push one page per chunk; an empty collection gets an index only in the
     /// default language, so a memberless `/fr/` is never listed.
-    fn build(&self, out: &mut Vec<Page>) {
+    fn build(&self, out: &mut Vec<Page>) -> Result<()> {
         if self.members.is_empty() && self.lang != self.config.lang {
-            return;
+            return Ok(());
         }
         let paged = Paged::new(
             std::slice::from_ref(&self.id),
@@ -200,9 +200,10 @@ impl<'a> Section<'a> {
         for (index, chunk) in chunks.iter().enumerate() {
             out.push(
                 self.page(&paged, index + 1, chunk, chunks.len())
-                    .into_page(self.config),
+                    .into_page(self.config)?,
             );
         }
+        Ok(())
     }
 
     fn page(&self, paged: &Paged, number: usize, members: &[&Page], total: usize) -> Listing {

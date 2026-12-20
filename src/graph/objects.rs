@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
-use crate::error::Result;
+use crate::error::{FsError, Result};
 use crate::graph::Hash;
 
 /// The blob store under one cache directory.
@@ -30,20 +30,24 @@ impl Objects {
         }
     }
 
-    /// The blob's contents, or `None` when it is absent, unreadable, or does
-    /// not match the address that names it.
+    /// The blob's contents, `None` when it is absent or does not match the
+    /// address that names it, or the failure to read it.
     ///
     /// Anything but absent is remembered so the next [`Objects::write`]
     /// overwrites the file: it is still referenced and its path exists, so
     /// nothing else would ever rewrite it, and a file that cannot be written
     /// either fails that write loudly.
-    pub(super) fn read(&mut self, blob: &Hash) -> Option<String> {
+    pub(super) fn read(&mut self, blob: &Hash) -> std::result::Result<Option<String>, FsError> {
         match crate::fs::present(crate::fs::read_to_string(self.path(blob))) {
-            Ok(None) => None,
-            Ok(Some(html)) if Hash::of_bytes(html.as_bytes()) == *blob => Some(html),
-            Ok(Some(_)) | Err(_) => {
+            Ok(None) => Ok(None),
+            Ok(Some(html)) if Hash::of_bytes(html.as_bytes()) == *blob => Ok(Some(html)),
+            Ok(Some(_)) => {
                 self.corrupt.insert(*blob);
-                None
+                Ok(None)
+            }
+            Err(error) => {
+                self.corrupt.insert(*blob);
+                Err(error)
             }
         }
     }
@@ -68,18 +72,22 @@ impl Objects {
         })
     }
 
-    /// Remove object files not in `live`.
-    pub(super) fn prune(&self, live: &HashSet<Hash>) -> Result<()> {
+    /// Remove object files not in `live`; one another process removed first is
+    /// already what was asked.
+    pub(super) fn prune(&self, live: &HashSet<Hash>) -> std::result::Result<(), FsError> {
         let live: HashSet<String> = live.iter().map(Hash::hex).collect();
         let shards = crate::fs::present(crate::fs::read_dir(self.root.join(Hash::OBJECTS)))?;
         for shard in shards.into_iter().flatten() {
-            for blob in crate::fs::read_dir(&shard)? {
+            for blob in crate::fs::present(crate::fs::read_dir(&shard))?
+                .into_iter()
+                .flatten()
+            {
                 let referenced = blob
                     .file_name()
                     .and_then(|name| name.to_str())
                     .is_some_and(|name| live.contains(name));
                 if !referenced {
-                    crate::fs::remove_file(&blob)?;
+                    crate::fs::present(crate::fs::remove_file(&blob))?;
                 }
             }
         }
@@ -97,10 +105,11 @@ impl Objects {
         Ok(crate::fs::rename(&tmp, path)?)
     }
 
-    /// Whether a blob still has to be written: it is missing, or the copy on
-    /// disk was found corrupt this build.
+    /// Whether a blob still has to be written: it is missing, the copy on disk
+    /// was found corrupt this build, or it cannot be looked at, which the write
+    /// then reports.
     fn stale(&self, blob: &Hash) -> bool {
-        self.corrupt.contains(blob) || !crate::fs::exists(self.path(blob))
+        self.corrupt.contains(blob) || !matches!(crate::fs::exists(self.path(blob)), Ok(true))
     }
 
     /// Absolute path of a blob, laid out by [`Hash::object`].

@@ -2,7 +2,6 @@
 //! under the project's own, where the project's file always wins.
 
 use std::collections::BTreeMap;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -51,7 +50,7 @@ impl Layer {
     fn project(dir: &Path) -> Result<Self> {
         let root = match fs::Root::open(dir) {
             Ok(root) => Some(Arc::new(root)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) if error.absent() => None,
             Err(error) => return Err(error.into()),
         };
         Ok(Self {
@@ -177,7 +176,7 @@ mod tests {
             .files()
             .expect("files");
         crate::fs::remove_file(project.join("a.png")).expect("remove");
-        std::os::unix::fs::symlink(tmp.path().join("secret"), project.join("a.png")).expect("link");
+        crate::fs::symlink(tmp.path().join("secret"), project.join("a.png")).expect("link");
 
         let read = files[0].root.read(&files[0].rel);
 

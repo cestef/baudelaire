@@ -72,11 +72,11 @@ mod tests {
         Hooks::new(&config).before(&Ui::new(Level::Silent)).unwrap();
 
         assert!(
-            crate::fs::exists(root.path().join("marker.txt")),
+            crate::fs::exists(root.path().join("marker.txt")).unwrap(),
             "hook did not write into the project root"
         );
         assert!(
-            !crate::fs::exists(elsewhere.path().join("marker.txt")),
+            !crate::fs::exists(elsewhere.path().join("marker.txt")).unwrap(),
             "hook wrote into the process cwd instead"
         );
     }

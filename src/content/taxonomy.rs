@@ -126,9 +126,9 @@ impl<'a> Group<'a> {
             return Ok(());
         }
         let resolved = self.resolve()?;
-        out.push(self.index(&resolved).into_page(self.config));
+        out.push(self.index(&resolved).into_page(self.config)?);
         for term in resolved.iter().filter(|term| term.described.is_none()) {
-            self.term(term, out);
+            self.term(term, out)?;
         }
         Ok(())
     }
@@ -148,7 +148,7 @@ impl<'a> Group<'a> {
             if let Some(prev) = seen.insert(slug.clone(), name) {
                 return Err(ContentError::term_collision(self.name, &slug, prev, name).into());
             }
-            let described = self.described(name);
+            let described = self.described(name)?;
             resolved.push(Term {
                 url: described.map_or_else(
                     || self.url(&[self.name, &slug]),
@@ -165,14 +165,21 @@ impl<'a> Group<'a> {
 
     /// The page that declares the entity `term` names, in this group's own
     /// language; a profile written in another language describes nothing here.
-    fn described(&self, term: &str) -> Option<&'a Page> {
-        if !self.describe {
-            return None;
+    fn described(&self, term: &str) -> Result<Option<&'a Page>> {
+        let Some(declared) = self
+            .registry
+            .filter(|_| self.describe)
+            .and_then(|registry| registry.page(term, self.lang))
+        else {
+            return Ok(None);
+        };
+        let path = crate::fs::resolved(declared)?;
+        for page in self.pages.iter().filter(|page| page.lang == self.lang) {
+            if crate::fs::resolved(&page.source)? == path {
+                return Ok(Some(page));
+            }
         }
-        let path = crate::fs::resolved(self.registry?.page(term, self.lang)?);
-        self.pages
-            .iter()
-            .find(|page| page.lang == self.lang && crate::fs::resolved(&page.source) == path)
+        Ok(None)
     }
 
     /// The `/{name}/` listing of every term with its member count.
@@ -201,7 +208,7 @@ impl<'a> Group<'a> {
     /// The `/{name}/{term}/` listing of the pages under `term`, chunked when
     /// the taxonomy sets a `paginate` count, through the same [`Paged`] a
     /// collection index uses.
-    fn term(&self, term: &Term<'_>, out: &mut Vec<Page>) {
+    fn term(&self, term: &Term<'_>, out: &mut Vec<Page>) -> Result<()> {
         let root = [self.name, term.slug.as_str()];
         let paged = Paged::new(
             &root,
@@ -231,8 +238,9 @@ impl<'a> Group<'a> {
             .nav(paged.nav(number, chunks.len()))
             .template(self.template.clone())
             .lang(self.lang);
-            out.push(listing.into_page(self.config));
+            out.push(listing.into_page(self.config)?);
         }
+        Ok(())
     }
 }
 

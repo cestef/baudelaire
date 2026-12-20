@@ -48,8 +48,8 @@ impl<'a> Pass<'a> {
         assets: AssetMap,
         srcsets: SrcSets,
         emitted: Emitted,
-    ) -> Self {
-        Self {
+    ) -> Result<Self> {
+        Ok(Self {
             config: &engine.config,
             pages: &planned.pages,
             relations: &planned.relations,
@@ -61,15 +61,15 @@ impl<'a> Pass<'a> {
                 srcsets,
                 emitted,
                 root: engine.project.root(),
-                content: engine.config.paths.under(engine.project.root()).content,
+                content: engine.config.paths.under(engine.project.root())?.content,
                 sources: engine.config.sources(),
-            }),
+            })?,
             analyzer: Analyzer::new(
                 planned.tracked.iter().map(Root::from).collect::<Roots>(),
                 &engine.project,
             ),
             sidecars: Sidecars::builtin(),
-        }
+        })
     }
 
     /// Split the pages into cache hits and stale ones. A page whose input could
@@ -106,12 +106,13 @@ impl<'a> Pass<'a> {
 
     /// Whether every file this page's sidecars own is still on disk. Only the
     /// build that compiles a page draws one, so a missing file has to make the
-    /// page stale or nothing would ever draw it again.
+    /// page stale or nothing would ever draw it again. One that cannot be
+    /// looked at is stale too, and drawing it says why.
     fn drawn(&self, page: &Page) -> bool {
         self.sidecars
             .planned(self.config, page)
             .iter()
-            .all(crate::fs::exists)
+            .all(|file| matches!(crate::fs::exists(file), Ok(true)))
     }
 }
 

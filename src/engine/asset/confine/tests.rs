@@ -31,7 +31,11 @@ fn a_read_of_an_unlisted_file_is_refused_without_a_probe_first() {
     let path = tmp.path().join("secret.txt");
 
     assert!(confine.read(&path, &refused).is_err());
-    assert_eq!(refused.take().as_deref(), Some(path.as_path()));
+    assert!(matches!(
+        refused.take(),
+        Some(crate::error::BaudelaireErrorKind::Asset(crate::error::AssetError::Outside { path }))
+            if path == "secret.txt"
+    ));
 }
 
 #[test]
@@ -58,18 +62,15 @@ fn a_linked_file_is_known_by_its_target() {
     let (tmp, confine) = project(&[]);
     crate::fs::create_dir_all(tmp.path().join("assets/vendor")).expect("mkdir");
     crate::fs::write(tmp.path().join("assets/vendor/app.scss"), "").expect("write");
-    std::os::unix::fs::symlink("vendor/app.scss", tmp.path().join("assets/app.scss"))
-        .expect("link");
+    crate::fs::symlink("vendor/app.scss", tmp.path().join("assets/app.scss")).expect("link");
 
     let real = confine
-        .canonicalize(&tmp.path().join("assets/app.scss"))
+        .canonicalize(&tmp.path().join("assets/app.scss"), &Refused::default())
         .expect("canonical");
 
     assert_eq!(
         real,
-        crate::fs::plain(crate::fs::canonical(
-            tmp.path().join("assets/vendor/app.scss")
-        ))
+        crate::fs::plain(crate::fs::canonical(tmp.path().join("assets/vendor/app.scss")).unwrap())
     );
 }
 
@@ -79,7 +80,7 @@ fn a_link_out_of_the_project_has_no_canonical_name() {
     let (tmp, confine) = project(&[]);
     let outside = tempfile::tempdir().expect("tempdir");
     crate::fs::write(outside.path().join("x.scss"), "").expect("write");
-    std::os::unix::fs::symlink(
+    crate::fs::symlink(
         outside.path().join("x.scss"),
         tmp.path().join("assets/x.scss"),
     )
@@ -87,7 +88,38 @@ fn a_link_out_of_the_project_has_no_canonical_name() {
 
     assert!(
         confine
-            .canonicalize(&tmp.path().join("assets/x.scss"))
+            .canonicalize(&tmp.path().join("assets/x.scss"), &Refused::default())
             .is_err()
     );
+}
+
+#[test]
+#[cfg(all(unix, feature = "sass"))]
+fn a_probe_that_cannot_look_answers_no_and_keeps_why() {
+    let (tmp, confine) = project(&[]);
+    let looped = tmp.path().join("assets/loop.scss");
+    crate::fs::symlink(&looped, &looped).expect("link");
+    let refused = Refused::default();
+
+    assert!(!confine.is_file(&looped, &refused));
+    assert!(matches!(
+        refused.take(),
+        Some(crate::error::BaudelaireErrorKind::Fs(_))
+    ));
+}
+
+#[test]
+fn a_failed_read_hands_the_compiler_a_stand_in_and_keeps_why() {
+    let (tmp, confine) = project(&[]);
+    let refused = Refused::default();
+
+    assert!(
+        confine
+            .read(&tmp.path().join("assets/gone.txt"), &refused)
+            .is_err()
+    );
+    assert!(matches!(
+        refused.take(),
+        Some(crate::error::BaudelaireErrorKind::Fs(_))
+    ));
 }

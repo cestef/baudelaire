@@ -42,7 +42,7 @@ impl Paged<'_> {
         let document = compiled
             .output
             .map_err(|errs| Laid::failed(errs, self.kind, &source, world.inner()))?;
-        let deps = project.dependencies(&world);
+        let deps = project.dependencies(&world)?;
         Ok(Laid {
             document,
             deps,

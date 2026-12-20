@@ -69,9 +69,9 @@ impl Phase {
             Self::Write => build.write(),
             Self::Bundles => build.bundles(ui),
             Self::Artifacts => build.artifacts(),
-            Self::Publish => build.publish(),
+            Self::Publish => build.publish(ui),
             Self::Generate => build.generate(ui),
-            Self::Save => build.save(),
+            Self::Save => build.save(ui),
             Self::Sweep => build.sweep(ui),
         }
     }
@@ -146,7 +146,7 @@ impl<'a> Build<'a> {
         let cache = engine.cached(&pass, planned, ui)?;
         engine.predict(&mut pass, &cache, planned);
         Ok(Self {
-            images: engine.copier(),
+            images: engine.copier()?,
             emitted: processed.emitted,
             deferred: processed.deferred,
             processed: (processed.count, processed.bytes),
@@ -258,8 +258,8 @@ impl<'a> Build<'a> {
         Engine::artifacts(&self.artifacts_drawn())
     }
 
-    fn publish(&self) -> Result<()> {
-        self.assets.publish()
+    fn publish(&self, ui: &Ui) -> Result<()> {
+        self.assets.publish(ui)
     }
 
     fn generate(&mut self, ui: &Ui) -> Result<()> {
@@ -277,9 +277,9 @@ impl<'a> Build<'a> {
         Ok(())
     }
 
-    fn save(&self) -> Result<()> {
+    fn save(&self, ui: &Ui) -> Result<()> {
         self.cache
-            .save(self.outputs().iter().map(|out| (out.page, out.html)))
+            .save(self.outputs().iter().map(|out| (out.page, out.html)), ui)
     }
 
     fn sweep(&self, ui: &Ui) -> Result<()> {
@@ -293,7 +293,7 @@ impl<'a> Build<'a> {
     }
 
     /// Report what the build produced, and hand back what the caller counts.
-    pub(super) fn finish(self, ui: &Ui, elapsed: std::time::Duration) -> Stats {
+    pub(super) fn finish(self, ui: &Ui, elapsed: std::time::Duration) -> Result<Stats> {
         ui.flush();
         let outputs = self.outputs();
         let artifacts = self.artifacts_drawn();
@@ -319,11 +319,11 @@ impl<'a> Build<'a> {
             elapsed,
         }
         .report(ui);
-        Stats {
+        Ok(Stats {
             pages: total,
             cached: self.cached.len(),
             generated: self.generated.count,
-            read: self.engine.outside(self.cache.read()),
-        }
+            read: self.engine.outside(self.cache.read())?,
+        })
     }
 }

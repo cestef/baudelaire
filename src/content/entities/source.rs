@@ -53,13 +53,13 @@ const BUILTIN: &[Builtin] = &[
 /// first, so its fields are the ones a merge keeps.
 impl Source for PagesSource {
     fn load(&self, cx: &SourceCtx<'_>) -> Result<Vec<Entity>> {
-        let dir = crate::fs::resolved(cx.project.root().join(&self.dir));
-        let mut profiles: Vec<&Page> = cx
-            .pages
-            .iter()
-            .filter(|page| page.authored())
-            .filter(|page| crate::fs::resolved(&page.source).starts_with(&dir))
-            .collect();
+        let dir = crate::fs::resolved(cx.project.root().join(&self.dir))?;
+        let mut profiles: Vec<&Page> = Vec::new();
+        for page in cx.pages.iter().filter(|page| page.authored()) {
+            if crate::fs::resolved(&page.source)?.starts_with(&dir) {
+                profiles.push(page);
+            }
+        }
         profiles.sort_by_key(|page| (page.lang != cx.config.lang, page.source.clone()));
         let mut out = Vec::new();
         for page in profiles {

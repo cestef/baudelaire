@@ -205,3 +205,30 @@ fn a_theme_asset_linking_out_of_the_theme_is_not_read() {
 
     assert!(!site.exists("public/assets/x.png"));
 }
+
+/// A link out of the page's folder is the same refusal as a `..` that climbs
+/// out, never a claim that the entry names nothing.
+#[cfg(unix)]
+#[test]
+fn a_verbatim_entry_linking_out_of_the_page_folder_is_outside_not_missing() {
+    use miette::Diagnostic;
+
+    let (site, outside) = site();
+    std::fs::write(outside.path().join("data.csv"), "SECRET-1234").expect("write");
+    std::os::unix::fs::symlink(
+        outside.path().join("data.csv"),
+        site.path("content/data.csv"),
+    )
+    .expect("link");
+    site.write(
+        "content/index.typ",
+        "#let frontmatter = (title: \"Home\", verbatim: (\"data.csv\",))\nHi.\n",
+    );
+
+    let error = site.build_error();
+
+    assert_eq!(
+        error.code().map(|code| code.to_string()).as_deref(),
+        Some("baudelaire::content::verbatim_outside")
+    );
+}

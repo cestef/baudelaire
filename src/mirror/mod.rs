@@ -242,10 +242,10 @@ impl<'a> Mirror<'a> {
     /// Remove one target's own path, whether that is a directory of packages or
     /// a single declaration file. `false` when there was nothing there.
     fn discard(path: &Path) -> Result<bool> {
-        if !crate::fs::exists(path) {
+        if !crate::fs::exists(path)? {
             return Ok(false);
         }
-        if crate::fs::is_dir(path) {
+        if crate::fs::is_dir(path)? {
             crate::fs::remove_dir_all(path)?;
         } else {
             crate::fs::remove_file(path)?;
@@ -281,7 +281,7 @@ mod tests {
                 .path()
                 .join(package.specifier().trim_start_matches('/'));
             assert!(
-                crate::fs::is_file(&file),
+                crate::fs::is_file(&file).unwrap(),
                 "nothing at {}",
                 package.specifier()
             );
@@ -298,7 +298,7 @@ mod tests {
         assert_eq!(written.families.len(), builtin().len());
         for family in &written.families {
             assert!(
-                crate::fs::exists(&family.path),
+                crate::fs::exists(&family.path).unwrap(),
                 "{} wrote nothing",
                 family.label
             );
@@ -317,8 +317,8 @@ mod tests {
         let removed = Mirror::new(&config).uninstall().expect("uninstall");
 
         assert!(removed.families.iter().all(|f| f.path.is_some()));
-        assert!(!crate::fs::exists(root.path().join(Mirrored::directory())));
-        assert!(crate::fs::exists(&neighbour));
+        assert!(!crate::fs::exists(root.path().join(Mirrored::directory())).unwrap());
+        assert!(crate::fs::exists(&neighbour).unwrap());
         let again = Mirror::new(&config).uninstall().expect("uninstall");
         assert!(again.families.iter().all(|f| f.path.is_none()));
     }

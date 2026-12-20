@@ -609,8 +609,11 @@ impl ValueExt for Value {
             if crate::fs::Contained::new(entry).is_none() {
                 return Err(at.nth(index).outside(entry));
             }
-            if crate::content::Verbatim::locate(at.origin.path, entry).is_none() {
-                return Err(at.nth(index).absent(entry));
+            match crate::content::Verbatim::locate(at.origin.path, entry) {
+                Ok(Some(_)) => {}
+                Ok(None) => return Err(at.nth(index).absent(entry)),
+                Err(error) if error.escaped() => return Err(at.nth(index).outside(entry)),
+                Err(error) => return Err(error.into()),
             }
         }
         Ok(entries)

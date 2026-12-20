@@ -220,9 +220,7 @@ impl Modules {
                 }
                 match crate::fs::read(path) {
                     Ok(bytes) => Ok(Bytes::new(bytes)),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        Ok(Bytes::from_string(Table::empty(name).source()))
-                    }
+                    Err(e) if e.absent() => Ok(Bytes::from_string(Table::empty(name).source())),
                     Err(e) => Err(FileError::from_io(e.into_source(), path)),
                 }
             }
@@ -524,9 +522,9 @@ mod tests {
         crate::fs::create_dir_all(&package).expect("mkdir");
         crate::fs::write(tmp.path().join("secret.txt"), "not yours").expect("write");
         crate::fs::write(package.join("lib.typ"), "ok").expect("write");
-        std::os::unix::fs::symlink(tmp.path().join("secret.txt"), package.join("leak.txt"))
+        crate::fs::symlink(tmp.path().join("secret.txt"), package.join("leak.txt"))
             .expect("symlink");
-        std::os::unix::fs::symlink("lib.typ", package.join("alias.typ")).expect("symlink");
+        crate::fs::symlink("lib.typ", package.join("alias.typ")).expect("symlink");
         let root = Root::open(package).expect("open");
         let vpath = |path: &str| VirtualPath::new(path).expect("a valid vpath");
 

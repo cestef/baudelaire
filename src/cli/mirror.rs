@@ -56,7 +56,7 @@ impl MirrorArgs {
             Ok(config) => config,
             Err(error) => {
                 cx.ui.banner(verb.trim_end_matches(" for"));
-                if crate::fs::exists(&cx.cli.global.config) {
+                if !matches!(crate::fs::exists(&cx.cli.global.config), Ok(false)) {
                     cx.ui.warn(MirrorDefaults {
                         errors: vec![error],
                     });

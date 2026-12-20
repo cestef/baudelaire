@@ -165,6 +165,17 @@ pub enum ThemeError {
     )]
     Linked { path: String },
 
+    #[error("{} is not a record baudelaire can read", Code(.path))]
+    #[diagnostic(
+        code(baudelaire::theme::record),
+        help("delete it to treat every file in the theme as yours, or reinstall the theme")
+    )]
+    Record {
+        path: String,
+        #[source]
+        source: serde_json::Error,
+    },
+
     #[error("a theme's config names {}, which this site does not read", Code(.path))]
     #[diagnostic(
         code(baudelaire::theme::unread),
@@ -279,6 +290,13 @@ impl ThemeError {
     pub fn unread(path: &std::path::Path) -> Self {
         Self::Unread {
             path: path.display().to_string(),
+        }
+    }
+
+    pub fn record(path: &std::path::Path, source: serde_json::Error) -> Self {
+        Self::Record {
+            path: path.display().to_string(),
+            source,
         }
     }
 

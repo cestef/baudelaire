@@ -99,11 +99,14 @@ pub struct Engine {
     gaps: Vec<FeatureMissing>,
     /// What the site asked for that its own config withholds, from [`Inert`].
     inert: Vec<SettingInert>,
+    /// The content directory, canonical: the prefix a generated page's
+    /// synthetic source carries, stripped for display.
+    content: PathBuf,
 }
 
 impl Engine {
     pub fn new(config: Config, mode: Mode) -> Result<Self> {
-        if let Some((key, source)) = config.paths.swallowed(&config.root) {
+        if let Some((key, source)) = config.paths.swallowed(&config.root)? {
             return Err(ConfigError::dist_contains_source(
                 &config.paths.dist,
                 key,
@@ -111,15 +114,16 @@ impl Engine {
             )
             .into());
         }
-        if let Some(dir) = config.typst.fonts.missing(&config.root) {
+        if let Some(dir) = config.typst.fonts.missing(&config.root)? {
             return Err(ConfigError::missing_font_dir(dir).into());
         }
-        let (config, gaps) = Gate::resolve(config);
+        let (config, gaps) = Gate::resolve(config)?;
         let inert = Inert::resolve(&config);
         let theme = Theme::of(&config)?;
         let project = Project::new(&config, mode, theme.as_ref())?;
         Ok(Self {
             project,
+            content: fs::canonical(&config.paths.content)?,
             config,
             mode,
             theme,
@@ -175,6 +179,11 @@ impl Engine {
         let mut statics = self.staged(ui)?;
         let planned = self.planned("planned build", ui)?;
         Static::new(&self.config, self.theme.as_ref())?.verbatim(&planned.pages, &mut statics)?;
+        if !statics.unstamped.is_empty() {
+            ui.warn(crate::error::warning::Unstamped {
+                errors: std::mem::take(&mut statics.unstamped),
+            });
+        }
         let warned = ui.warnings();
         self.announce(&planned, ui);
         let prepare = self.prepared(&planned, ui)?;
@@ -194,7 +203,7 @@ impl Engine {
             std::mem::take(&mut processed.map),
             std::mem::take(&mut processed.srcsets),
             processed.emitted.clone(),
-        );
+        )?;
         let mut build = Build::start(
             Prologue {
                 engine: self,
@@ -209,7 +218,7 @@ impl Engine {
         )?;
         build.advance(ui)?;
         hooks.after(ui)?;
-        Ok(build.finish(ui, timer.elapsed()))
+        build.finish(ui, timer.elapsed())
     }
 
     /// What the build has to say before it starts: the capabilities it lacks,
@@ -245,20 +254,23 @@ impl Engine {
     /// The directories holding `files`, minus anything already inside a source
     /// tree the dev server watches by default. Deduped and sorted, so a rebuild
     /// that read the same files hands back the same list.
-    fn outside(&self, files: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
-        let watched = self
+    fn outside(&self, files: impl Iterator<Item = PathBuf>) -> Result<Vec<PathBuf>> {
+        let [content, templates, assets, statics] = self
             .config
             .paths
             .trees()
             .map(|(_, dir)| crate::fs::canonical(dir));
-        let mut dirs: Vec<PathBuf> = files
-            .filter_map(|file| file.parent().map(std::path::Path::to_path_buf))
-            .map(crate::fs::canonical)
-            .filter(|dir| !watched.iter().any(|root| dir.starts_with(root)))
-            .collect();
+        let watched = [content?, templates?, assets?, statics?];
+        let mut dirs = Vec::new();
+        for parent in files.filter_map(|file| file.parent().map(std::path::Path::to_path_buf)) {
+            let dir = crate::fs::canonical(parent)?;
+            if !watched.iter().any(|root| dir.starts_with(root)) {
+                dirs.push(dir);
+            }
+        }
         dirs.sort();
         dirs.dedup();
-        dirs
+        Ok(dirs)
     }
 
     /// Prepare `dist` and seed it with the static tree, which goes down first
@@ -318,7 +330,7 @@ impl Engine {
             &planned.entities,
             &planned.relations,
             self.project.history(),
-        );
+        )?;
         let root = self.project.root();
         for table in prepare.generated() {
             table.write(root)?;
@@ -355,8 +367,13 @@ impl Engine {
     /// Run the asset pipeline, which is one phase however many files it walks.
     fn processed(assets: &Assets<'_>, ui: &Ui) -> Result<crate::engine::asset::Processed> {
         let _step = ui.step("processing assets");
-        let processed = assets.process()?;
-        if let Some(path) = assets.unpinned() {
+        let mut processed = assets.process()?;
+        if !processed.unsaved.is_empty() {
+            ui.warn(crate::error::warning::MemoUnsaved {
+                errors: std::mem::take(&mut processed.unsaved),
+            });
+        }
+        if let Some(path) = assets.unpinned()? {
             ui.warn(crate::error::warning::UnpinnedTsconfig { path });
         }
         if !processed.unbundled.is_empty() {
@@ -377,7 +394,7 @@ impl Engine {
     fn cache(&self, pass: &Pass, planned: &Planned, ui: &Ui) -> Result<Cache> {
         let inputs = SiteInputs {
             modules: self.project.modules(),
-            fonts: self.project.fonts(),
+            fonts: self.project.fonts()?,
         };
         Cache::load(
             &self.config,
@@ -400,6 +417,10 @@ impl Engine {
     ) -> Result<(Vec<Rendered<'a>>, Vec<Reused<'a>>)> {
         let (cached, stale) = pass.split(cache);
         debug!(stale = stale.len(), reused = cached.len(), "cache split");
+        let unread = cache.unread();
+        if !unread.is_empty() {
+            ui.warn(crate::error::warning::CacheUnread { errors: unread });
+        }
         let rendered = self.render_pages("compiling", stale, ui, |(page, prepared)| {
             (
                 page,
@@ -407,7 +428,7 @@ impl Engine {
             )
         })?;
         for r in &rendered {
-            cache.record(r.into());
+            cache.record(r.into())?;
         }
         for (page, _, _) in &cached {
             ui.page(self.relative(page), PageStatus::Cached);
@@ -444,7 +465,7 @@ impl Engine {
                 )
             })?;
             for page in &repaired {
-                cache.relink(page.into());
+                cache.relink(page.into())?;
             }
             Ok(repaired)
         })?;
@@ -457,7 +478,7 @@ impl Engine {
     }
 
     /// An empty image copier for this build, which the images phase fills.
-    fn copier(&self) -> Images<'_> {
+    fn copier(&self) -> Result<Images<'_>> {
         Images::new(&self.config, self.project.root())
     }
 
@@ -534,7 +555,7 @@ impl Engine {
             }
             let exported = bundle.export(&self.project, &pass.prepare, text)?;
             let reads = pass.analyzer.reads(&exported.source, &exported.deps);
-            cache.record_bundle(&id, fingerprint, &exported.deps, &reads);
+            cache.record_bundle(&id, fingerprint, &exported.deps, &reads)?;
             ui.page(bundle.label(), PageStatus::Built);
             bundled.drawn.push(Artifact {
                 kind: Bundle::KIND,
@@ -625,7 +646,7 @@ impl Engine {
             &self.config.cache.dir,
             &self.config.prune.keep,
         )?
-        .run(&keep)?;
+        .run(&keep, ui)?;
         debug!(pruned, "orphaned outputs removed");
         Ok(())
     }
@@ -645,12 +666,12 @@ impl Engine {
             AssetMap::new(self.config.asset_prefix()),
             SrcSets::default(),
             Emitted::default(),
-        );
+        )?;
         let mut cache = self.cached(&pass, &planned, ui)?;
         let (rendered, cached) = self.incremental(&pass, &mut cache, ui)?;
         self.validate(&rendered, &cached, None, true, ui)?;
         let outputs = Self::outputs(&rendered, &cached);
-        cache.save(outputs.iter().map(|out| (out.page, out.html)))?;
+        cache.save(outputs.iter().map(|out| (out.page, out.html)), ui)?;
         ui.flush();
         let total = rendered.len() + cached.len();
         ui.done(format_args!(
@@ -722,9 +743,8 @@ impl Engine {
     /// both discovered pages (content-relative) and generated pages (whose
     /// synthetic sources are canonical-absolute).
     fn relative(&self, page: &Page) -> String {
-        let canonical = fs::canonical(&self.config.paths.content);
         page.source
-            .strip_prefix(canonical)
+            .strip_prefix(&self.content)
             .or_else(|_| page.source.strip_prefix(&self.config.paths.content))
             .unwrap_or(&page.source)
             .display()
@@ -808,7 +828,7 @@ impl Engine {
             elapsed = ?timer.elapsed(),
             "compiled"
         );
-        let mut deps = self.project.dependencies(&world);
+        let mut deps = self.project.dependencies(&world)?;
         deps.extend(std::mem::take(&mut rewrite.read));
         deps.extend(drawn.files().iter().cloned());
         let mut reads = pass.analyzer.reads(&source, &deps);

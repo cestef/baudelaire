@@ -86,11 +86,14 @@ fn a_font_directory_that_is_not_there_is_named() {
     let root = std::path::Path::new("/nowhere-at-all");
     let cfg = parse("typst {\n  fonts {\n    paths \"fonts\"\n  }\n}\n");
     assert_eq!(
-        cfg.typst.fonts.missing(root),
+        cfg.typst.fonts.missing(root).unwrap(),
         Some(std::path::Path::new("fonts"))
     );
     let cfg = parse("typst {\n  fonts {\n    paths \".\"\n  }\n}\n");
-    assert_eq!(cfg.typst.fonts.missing(std::path::Path::new(".")), None);
+    assert_eq!(
+        cfg.typst.fonts.missing(std::path::Path::new(".")).unwrap(),
+        None
+    );
 }
 
 #[test]

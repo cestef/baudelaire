@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::{canonical, read_dir};
+use super::{canonical, is_dir, is_symlink, read_dir};
 use crate::error::Result;
 
 /// A recursive walk of a directory tree by path, following a symlink wherever it goes.
@@ -45,7 +45,7 @@ impl<'a> Walk<'a> {
     /// Walk the tree, failing if any directory cannot be read.
     pub fn tree(&self) -> Result<Tree> {
         let mut tree = Tree::default();
-        let mut seen = BTreeSet::from([canonical(self.root)]);
+        let mut seen = BTreeSet::from([canonical(self.root)?]);
         self.descend(self.root, &mut seen, &mut tree)?;
         Ok(tree)
     }
@@ -64,9 +64,9 @@ impl<'a> Walk<'a> {
 
     fn gather(&self, dir: &Path, found: &mut Vec<PathBuf>) -> Result<()> {
         for path in read_dir(dir)? {
-            if path.is_symlink() {
+            if is_symlink(&path)? {
                 found.push(path);
-            } else if path.is_dir() && !self.skip.as_ref().is_some_and(|skip| skip(&path)) {
+            } else if is_dir(&path)? && !self.skip.as_ref().is_some_and(|skip| skip(&path)) {
                 self.gather(&path, found)?;
             }
         }
@@ -75,9 +75,9 @@ impl<'a> Walk<'a> {
 
     fn descend(&self, dir: &Path, seen: &mut BTreeSet<PathBuf>, tree: &mut Tree) -> Result<()> {
         for path in read_dir(dir)? {
-            if !path.is_dir() {
+            if !is_dir(&path)? {
                 tree.files.push(path);
-            } else if self.enters(&path, seen) {
+            } else if self.enters(&path, seen)? {
                 self.descend(&path, seen, tree)?;
                 tree.dirs.push(path);
             }
@@ -87,8 +87,8 @@ impl<'a> Walk<'a> {
 
     /// Whether to descend into `dir`: not skipped, and not already visited by
     /// canonical path.
-    fn enters(&self, dir: &Path, seen: &mut BTreeSet<PathBuf>) -> bool {
-        !self.skip.as_ref().is_some_and(|skip| skip(dir)) && seen.insert(canonical(dir))
+    fn enters(&self, dir: &Path, seen: &mut BTreeSet<PathBuf>) -> Result<bool> {
+        Ok(!self.skip.as_ref().is_some_and(|skip| skip(dir)) && seen.insert(canonical(dir)?))
     }
 }
 
@@ -105,7 +105,7 @@ mod tests {
         let root = tmp.path().join("content");
         create_dir_all(root.join("posts")).unwrap();
         write(root.join("posts/a.typ"), "").unwrap();
-        std::os::unix::fs::symlink(&root, root.join("posts/loop")).unwrap();
+        crate::fs::symlink(&root, root.join("posts/loop")).unwrap();
 
         let files = super::Walk::new(&root).files().unwrap();
 
@@ -119,8 +119,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("content");
         create_dir_all(root.join("posts")).unwrap();
-        std::os::unix::fs::symlink("/", root.join("posts/everything")).unwrap();
-        std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
+        crate::fs::symlink("/", root.join("posts/everything")).unwrap();
+        crate::fs::symlink(&root, root.join("loop")).unwrap();
 
         let mut links = super::Walk::new(&root).links().unwrap();
         links.sort();
@@ -138,8 +138,8 @@ mod tests {
         let root = tmp.path().join("static");
         create_dir_all(&root).unwrap();
         write(root.join("a.html"), "").unwrap();
-        std::os::unix::fs::symlink(&outside, root.join("dir")).unwrap();
-        std::os::unix::fs::symlink(outside.join("secret"), root.join("file")).unwrap();
+        crate::fs::symlink(&outside, root.join("dir")).unwrap();
+        crate::fs::symlink(outside.join("secret"), root.join("file")).unwrap();
 
         let files = super::Walk::new(&root).files().unwrap();
 

@@ -96,7 +96,7 @@ impl<'a> Dev<'a> {
         self.ui.arrow(
             "watching",
             if self.config.serve.watch {
-                crate::ui::Wrap::new(&self.watched(), crate::ui::ARROW_VALUE_COLUMN)
+                crate::ui::Wrap::new(&self.watched()?, crate::ui::ARROW_VALUE_COLUMN)
                     .to_string()
                     .dimmed()
                     .to_string()
@@ -152,14 +152,14 @@ impl<'a> Dev<'a> {
     /// The watched roots, for the startup banner: the defaults, the config
     /// file, plus any `paths.include` globs. Returned as separate items so the
     /// banner can wrap them to the terminal width.
-    fn watched(&self) -> Vec<String> {
-        let mut parts: Vec<String> = Filter::registered(&self.config, self.root)
+    fn watched(&self) -> Result<Vec<String>> {
+        let mut parts: Vec<String> = Filter::registered(&self.config, self.root)?
             .iter()
             .map(|dir| dir.display().to_string())
             .collect();
         parts.push(self.config_path.display().to_string());
         parts.extend(self.config.paths.include.iter().cloned());
-        parts
+        Ok(parts)
     }
 
     /// Register the watcher and open the channel its events arrive on, before
@@ -203,7 +203,10 @@ impl<'a> Dev<'a> {
             if !reloaded {
                 return Ok(());
             }
-            *route.lock() = Route::new(&self.config, bound)?;
+            match Route::new(&self.config, bound) {
+                Ok(fresh) => *route.lock() = fresh,
+                Err(error) => self.ui.fail(&error),
+            }
             watching = self.establish()?;
         }
     }
@@ -228,20 +231,30 @@ impl<'a> Dev<'a> {
         }
     }
 
+    /// A watcher verdict, where a path that cannot be resolved warns and counts
+    /// as a hit: a rebuild is the safe direction for both questions asked.
+    fn judged(&self, verdict: std::result::Result<bool, crate::error::FsError>) -> bool {
+        verdict.unwrap_or_else(|source| {
+            self.ui
+                .warn(crate::error::warning::ChangeUnresolved { source });
+            true
+        })
+    }
+
     /// Rebuild after a batch of file events, then push a live reload on success.
     fn on_change(&mut self, events: &[DebouncedEvent], live: &Live, filter: &Filter) -> bool {
         let changed: Vec<_> = events
             .iter()
             .filter(|e| Self::is_content_change(e.event.kind))
             .flat_map(|e| e.event.paths.iter())
-            .filter(|p| filter.is_relevant(p))
+            .filter(|p| self.judged(filter.is_relevant(p)))
             .unique()
             .collect();
         if changed.is_empty() {
             return false;
         }
 
-        let config_changed = changed.iter().any(|p| filter.is_config(p));
+        let config_changed = changed.iter().any(|p| self.judged(filter.is_config(p)));
         if config_changed {
             match (self.reload)() {
                 Ok(config) => {

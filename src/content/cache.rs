@@ -138,7 +138,7 @@ impl<'a> DiscoveryCache<'a> {
             && let Some(body) = Self::decode(&crate::fs::read(path)?)
         {
             let hash = Hash::of_bytes(body.as_bytes());
-            if let Some(entry) = self.reuse(path, hash) {
+            if let Some(entry) = self.reuse(path, hash)? {
                 return Ok((entry.frontmatter, Data::of(entry.export), body));
             }
         }
@@ -158,10 +158,10 @@ impl<'a> DiscoveryCache<'a> {
             let deps = deps
                 .files()
                 .iter()
-                .map(|p| (keys.key(p), self.digests.of(p)))
-                .collect();
+                .map(|p| Ok((keys.key(p)?, self.digests.of(p)?)))
+                .collect::<std::result::Result<_, crate::error::FsError>>()?;
             self.next.lock().pages.insert(
-                keys.key(path),
+                keys.key(path)?,
                 Entry {
                     source: hash,
                     deps,
@@ -308,29 +308,30 @@ impl<'a> DiscoveryCache<'a> {
     /// The previous entry for `path` if it is still valid, its source and every
     /// dependency hash unchanged, carried into the next manifest so it survives
     /// to the following build.
-    fn reuse(&self, path: &Path, hash: Hash) -> Option<Entry> {
+    ///
+    /// A dependency that cannot be read is not unchanged: the fresh read that
+    /// follows reports why, or no longer needs it.
+    fn reuse(&self, path: &Path, hash: Hash) -> Result<Option<Entry>> {
         let keys = Portable(&self.root);
-        let entry = self.prev.pages.get(&keys.key(path))?;
-        if entry.source != hash {
-            return None;
-        }
-        if !entry
-            .deps
-            .iter()
-            .all(|(p, h)| self.digests.of(&keys.resolve(p)) == *h)
-        {
-            return None;
-        }
+        let key = keys.key(path)?;
+        let Some(entry) = self.prev.pages.get(&key) else {
+            return Ok(None);
+        };
         let roots = self.roots();
-        if !entry
-            .meta
-            .iter()
-            .all(|(key, hash)| roots.digest(key) == *hash)
-        {
-            return None;
+        let valid = entry.source == hash
+            && entry
+                .deps
+                .iter()
+                .all(|(p, h)| self.digests.of(&keys.resolve(p)).is_ok_and(|now| now == *h))
+            && entry
+                .meta
+                .iter()
+                .all(|(key, hash)| roots.digest(key) == *hash);
+        if !valid {
+            return Ok(None);
         }
-        self.next.lock().pages.insert(keys.key(path), entry.clone());
-        Some(entry.clone())
+        self.next.lock().pages.insert(key, entry.clone());
+        Ok(Some(entry.clone()))
     }
 
     fn roots(&self) -> Roots<'_> {

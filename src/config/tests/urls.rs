@@ -237,18 +237,30 @@ fn dist_containing_a_source_directory_is_refused() {
     let root = tmp.path();
 
     let cfg = parse("paths { dist \".\" }");
-    let (key, _) = cfg.paths.swallowed(root).expect("`.` swallows the project");
+    let (key, _) = cfg
+        .paths
+        .swallowed(root)
+        .unwrap()
+        .expect("`.` swallows the project");
     assert_eq!(key, "content");
 
     let cfg = parse("paths { dist \"out\"; content \"out/content\" }");
-    let (key, _) = cfg.paths.swallowed(root).expect("nested content swallowed");
+    let (key, _) = cfg
+        .paths
+        .swallowed(root)
+        .unwrap()
+        .expect("nested content swallowed");
     assert_eq!(key, "content");
 
     let cfg = parse("paths { dist \"..\" }");
-    assert!(cfg.paths.swallowed(root).is_some());
+    assert!(cfg.paths.swallowed(root).unwrap().is_some());
 
     let cfg = parse("paths { dist \"public\"; static \"public\" }");
-    let (key, _) = cfg.paths.swallowed(root).expect("static swallowed");
+    let (key, _) = cfg
+        .paths
+        .swallowed(root)
+        .unwrap()
+        .expect("static swallowed");
     assert_eq!(key, "static");
 }
 
@@ -258,15 +270,19 @@ fn a_dist_beside_the_sources_is_accepted() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let root = tmp.path();
 
-    assert_eq!(Config::default().paths.swallowed(root), None);
+    assert_eq!(Config::default().paths.swallowed(root).unwrap(), None);
     assert_eq!(
-        parse("paths { dist \"../site\" }").paths.swallowed(root),
+        parse("paths { dist \"../site\" }")
+            .paths
+            .swallowed(root)
+            .unwrap(),
         None
     );
     assert_eq!(
         parse("paths { dist \"public/dist\"; assets \"src/assets\" }")
             .paths
-            .swallowed(root),
+            .swallowed(root)
+            .unwrap(),
         None
     );
 }

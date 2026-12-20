@@ -10,6 +10,7 @@ use typst::syntax::{Source, ast};
 use crate::codegen::Value;
 use crate::config::Scheme;
 use crate::content::Page;
+use crate::error::FsError;
 use crate::graph::Hash;
 
 /// A link that names a page of this site: which page, and what the author wrote
@@ -123,7 +124,8 @@ impl Outbound {
     /// Only ever a guess, and only used as one: it is what a cold build
     /// predicts each page's backlinks from, before there is a rendered site to
     /// invert. Being wrong either way costs a recompile, since the graph the
-    /// build produces is what every page is checked against.
+    /// build produces is what every page is checked against; a link that cannot
+    /// be resolved predicts nothing, and the render pass reports it.
     pub fn scanned(
         source: &Source,
         page: &Path,
@@ -138,7 +140,11 @@ impl Outbound {
             let Some(raw) = node.cast::<ast::Str>() else {
                 continue;
             };
-            if let Link::Resolved(target) = links.classify(&raw.get(), page, lang).link {
+            if let Ok(Resolution {
+                link: Link::Resolved(target),
+                ..
+            }) = links.classify(&raw.get(), page, lang)
+            {
                 out.record(target, permalink);
             }
         }
@@ -342,18 +348,18 @@ impl LinkMap {
     /// `sources` is the site's
     /// [`Config::sources`](crate::config::Config::sources), which decides what
     /// counts as a source path at all.
-    pub fn new(pages: &[Page], root: &Path, sources: Vec<&'static str>) -> Self {
+    pub fn new(pages: &[Page], root: &Path, sources: Vec<&'static str>) -> Result<Self, FsError> {
         let by_source = pages
             .iter()
             .filter(|p| p.authored())
-            .map(|p| (crate::fs::resolved(&p.source), p.permalink.clone()))
-            .collect();
-        Self {
+            .map(|p| Ok((crate::fs::resolved(&p.source)?, p.permalink.clone())))
+            .collect::<Result<_, FsError>>()?;
+        Ok(Self {
             by_source,
             sources,
             urls: pages.iter().map(|p| p.permalink.clone()).collect(),
             root: root.to_path_buf(),
-        }
+        })
     }
 
     /// Every indexed page as `(source path, permalink)`.
@@ -386,16 +392,24 @@ impl LinkMap {
     /// `lang` is the linking page's language on a multilingual site, `None`
     /// otherwise: a translated page writes the same `#link("b.typ")` as its
     /// original and means its own edition of `b`.
-    pub fn classify(&self, raw: &str, from: &Path, lang: Option<&str>) -> Resolution {
+    ///
+    /// A candidate whose path cannot be resolved fails the whole link: calling
+    /// it broken would blame a file that may be there.
+    pub fn classify(
+        &self,
+        raw: &str,
+        from: &Path,
+        lang: Option<&str>,
+    ) -> Result<Resolution, FsError> {
         if Self::is_external(raw) {
-            return Resolution::passthrough();
+            return Ok(Resolution::passthrough());
         }
         let split = super::Tail::of(raw);
         let Some(extension) = Path::new(split.path).extension() else {
-            return Resolution::passthrough();
+            return Ok(Resolution::passthrough());
         };
         if !self.sources.iter().any(|source| extension == *source) {
-            return Resolution::passthrough();
+            return Ok(Resolution::passthrough());
         }
         let target = split.path.strip_prefix('/').map_or_else(
             || {
@@ -406,15 +420,20 @@ impl LinkMap {
             |rooted| self.root.join(rooted),
         );
         let mut probed = LinkDeps::new();
-        let resolved = Self::candidates(&target, lang).find_map(|candidate| {
+        let mut resolved = None;
+        for candidate in Self::candidates(&target, lang) {
+            let candidate = candidate?;
             let permalink = self.by_source.get(&candidate).cloned();
             probed.insert(candidate, permalink.clone());
-            permalink
-        });
+            if permalink.is_some() {
+                resolved = permalink;
+                break;
+            }
+        }
         let link = resolved.map_or(Link::Broken, |permalink| {
             Link::Resolved(Target::new(&permalink, raw))
         });
-        Resolution { link, probed }
+        Ok(Resolution { link, probed })
     }
 
     /// The source paths a link to `target` probes, in order: the reader's own
@@ -423,7 +442,10 @@ impl LinkMap {
     /// Spelled by [`crate::fs::resolved`] and never [`crate::fs::canonical`]:
     /// a probe resolving to nothing is recorded as a dependency, so it has to
     /// spell the same for a target that is not there as for one that is.
-    fn candidates(target: &Path, lang: Option<&str>) -> impl Iterator<Item = PathBuf> {
+    fn candidates(
+        target: &Path,
+        lang: Option<&str>,
+    ) -> impl Iterator<Item = Result<PathBuf, FsError>> {
         lang.and_then(|lang| Self::edition(target, lang))
             .into_iter()
             .chain(std::iter::once(target.to_path_buf()))
@@ -596,7 +618,9 @@ mod tests {
             assert!(!LinkMap::is_external(raw), "{raw} should be local");
         }
         let map = LinkMap::default();
-        let resolution = map.classify("#install", std::path::Path::new("a.typ"), None);
+        let resolution = map
+            .classify("#install", std::path::Path::new("a.typ"), None)
+            .unwrap();
         assert_eq!(resolution.link, super::Link::Passthrough);
         assert!(resolution.probed.is_empty());
     }
@@ -619,25 +643,36 @@ mod tests {
         let mut markdown = page("Notes", "/notes/");
         markdown.source = PathBuf::from("content/notes.md");
         let pages = [page("A", "/a/"), markdown];
-        let map = LinkMap::new(&pages, std::path::Path::new("."), vec!["typ", "md"]);
+        let map = LinkMap::new(&pages, std::path::Path::new("."), vec!["typ", "md"]).unwrap();
         let from = std::path::Path::new("content/a.typ");
 
         assert_eq!(
-            map.classify("notes.md", from, None).link,
+            map.classify("notes.md", from, None).unwrap().link,
             Link::Resolved(Target::from("/notes/")),
         );
-        assert_eq!(map.classify("gone.md", from, None).link, Link::Broken);
+        assert_eq!(
+            map.classify("gone.md", from, None).unwrap().link,
+            Link::Broken
+        );
     }
 
     #[test]
     fn a_markdown_link_passes_through_where_markdown_is_not_a_source() {
         use super::Link;
         let pages = [page("A", "/a/")];
-        let map = LinkMap::new(&pages, std::path::Path::new("."), vec!["typ"]);
+        let map = LinkMap::new(&pages, std::path::Path::new("."), vec!["typ"]).unwrap();
         let from = std::path::Path::new("content/a.typ");
 
-        assert_eq!(map.classify("notes.md", from, None).link, Link::Passthrough);
-        assert!(map.classify("notes.md", from, None).probed.is_empty());
+        assert_eq!(
+            map.classify("notes.md", from, None).unwrap().link,
+            Link::Passthrough
+        );
+        assert!(
+            map.classify("notes.md", from, None)
+                .unwrap()
+                .probed
+                .is_empty()
+        );
     }
 
     /// Built with explicit sources rather than [`LinkMap::default`], whose set
@@ -645,10 +680,10 @@ mod tests {
     /// asserting nothing.
     #[test]
     fn the_edition_probed_keeps_the_targets_own_extension() {
-        let map = LinkMap::new(&[], std::path::Path::new("."), vec!["typ", "md"]);
+        let map = LinkMap::new(&[], std::path::Path::new("."), vec!["typ", "md"]).unwrap();
         let from = std::path::Path::new("content/a.md");
 
-        let probed = map.classify("b.md", from, Some("de")).probed;
+        let probed = map.classify("b.md", from, Some("de")).unwrap().probed;
 
         let names: Vec<String> = probed
             .keys()
@@ -665,10 +700,13 @@ mod tests {
         use super::Link;
         let map = LinkMap::default();
         let from = std::path::Path::new("a.typ");
-        assert_eq!(map.classify("missing.typ", from, None).link, Link::Broken);
+        assert_eq!(
+            map.classify("missing.typ", from, None).unwrap().link,
+            Link::Broken
+        );
         for raw in ["https://x.com", "#section", "/already/a/url/"] {
             assert_eq!(
-                map.classify(raw, from, None).link,
+                map.classify(raw, from, None).unwrap().link,
                 Link::Passthrough,
                 "{raw} should pass through"
             );
@@ -680,7 +718,7 @@ mod tests {
         let map = LinkMap::default();
         let from = std::path::Path::new("a.typ");
 
-        let probed = map.classify("missing.typ", from, None).probed;
+        let probed = map.classify("missing.typ", from, None).unwrap().probed;
 
         assert_eq!(probed.len(), 1, "{probed:?}");
         assert!(
@@ -694,13 +732,18 @@ mod tests {
         let map = LinkMap::default();
         let from = std::path::Path::new("a.typ");
 
-        assert!(map.classify("https://x.com", from, None).probed.is_empty());
+        assert!(
+            map.classify("https://x.com", from, None)
+                .unwrap()
+                .probed
+                .is_empty()
+        );
     }
 
     #[test]
     fn a_link_spelled_as_a_url_still_names_a_page() {
         let pages = [page("A", "/a/"), page("B", "/b/")];
-        let map = LinkMap::new(&pages, std::path::Path::new("."), vec!["typ", "md"]);
+        let map = LinkMap::new(&pages, std::path::Path::new("."), vec!["typ", "md"]).unwrap();
 
         let page = |raw| map.served(raw).target.map(|t| t.page().to_owned());
         assert_eq!(page("/b/").as_deref(), Some("/b/"));
@@ -712,7 +755,7 @@ mod tests {
     #[test]
     fn a_url_link_records_its_probe_whether_or_not_it_named_a_page() {
         let pages = [page("A", "/a/"), page("B", "/b/")];
-        let map = LinkMap::new(&pages, std::path::Path::new("."), vec!["typ", "md"]);
+        let map = LinkMap::new(&pages, std::path::Path::new("."), vec!["typ", "md"]).unwrap();
 
         assert_eq!(
             map.served("/b/#install").probed,
@@ -734,7 +777,7 @@ mod tests {
             crate::fs::write(root.join("content").join(name), "").unwrap();
         }
         let pages = [page("A", "/a/"), page("B", "/b/")];
-        let map = LinkMap::new(&pages, root, vec!["typ", "md"]);
+        let map = LinkMap::new(&pages, root, vec!["typ", "md"]).unwrap();
         let text = r#"#link("b.typ")[to b] #link("a.typ")[self] #image("photo.png") "b.typ""#;
         let source = Source::detached(text);
 
@@ -748,7 +791,7 @@ mod tests {
         let map = LinkMap::default();
         let from = std::path::Path::new("a.typ");
 
-        let probed = map.classify("b.typ", from, Some("de")).probed;
+        let probed = map.classify("b.typ", from, Some("de")).unwrap().probed;
 
         let names: Vec<_> = probed
             .keys()

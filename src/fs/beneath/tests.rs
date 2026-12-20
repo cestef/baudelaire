@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use crate::fs::Root;
 
 fn root(tmp: &tempfile::TempDir) -> Root {
-    std::fs::create_dir_all(tmp.path().join("root")).unwrap();
+    crate::fs::create_dir_all(tmp.path().join("root")).unwrap();
     Root::open(tmp.path().join("root")).unwrap()
 }
 
@@ -56,11 +56,11 @@ fn a_link_out_of_the_root_is_omitted() {
     let tmp = tempfile::tempdir().unwrap();
     let root = root(&tmp);
     let outside = tmp.path().join("outside");
-    std::fs::create_dir_all(&outside).unwrap();
-    std::fs::write(outside.join("secret"), "").unwrap();
+    crate::fs::create_dir_all(&outside).unwrap();
+    crate::fs::write(outside.join("secret"), "").unwrap();
     root.write("a.html", "").unwrap();
-    std::os::unix::fs::symlink(&outside, tmp.path().join("root/dir")).unwrap();
-    std::os::unix::fs::symlink(outside.join("secret"), tmp.path().join("root/file")).unwrap();
+    crate::fs::symlink(&outside, tmp.path().join("root/dir")).unwrap();
+    crate::fs::symlink(outside.join("secret"), tmp.path().join("root/file")).unwrap();
 
     let files = root.beneath().files().unwrap();
 
@@ -73,7 +73,7 @@ fn a_link_that_stays_inside_is_followed_and_hides_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let root = root(&tmp);
     root.write_all("real/a.html", "").unwrap();
-    std::os::unix::fs::symlink("real", tmp.path().join("root/alias")).unwrap();
+    crate::fs::symlink("real", tmp.path().join("root/alias")).unwrap();
 
     let files = root.beneath().files().unwrap();
 
@@ -81,7 +81,7 @@ fn a_link_that_stays_inside_is_followed_and_hides_nothing() {
         files,
         [PathBuf::from("alias/a.html"), PathBuf::from("real/a.html")]
     );
-    assert!(files.iter().all(|file| root.is_file(file)));
+    assert!(files.iter().all(|file| root.is_file(file).unwrap()));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn a_cycle_ends_the_branch() {
     let tmp = tempfile::tempdir().unwrap();
     let root = root(&tmp);
     root.write_all("posts/a.typ", "").unwrap();
-    std::os::unix::fs::symlink("..", tmp.path().join("root/posts/loop")).unwrap();
+    crate::fs::symlink("..", tmp.path().join("root/posts/loop")).unwrap();
 
     let files = root.beneath().files().unwrap();
 

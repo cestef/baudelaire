@@ -86,7 +86,8 @@ impl Plugin for Gate {
             .confine
             .read(Path::new(args.id), &self.refused)
             .and_then(|bytes| {
-                String::from_utf8(bytes).map_err(|e| AssetError::js(args.id, e).into())
+                String::from_utf8(bytes)
+                    .map_err(|e| self.refused.withhold(AssetError::js(args.id, e)))
             })
             .map(|code| HookLoadOutput {
                 code: code.into(),
@@ -129,7 +130,7 @@ impl Js {
             .enable_all()
             .build()
             .map_err(AssetError::runtime)?;
-        let cwd = fs::plain(fs::canonical(&cx.config.paths.assets));
+        let cwd = fs::plain(fs::canonical(&cx.config.paths.assets)?);
         Ok(Self {
             runtime,
             cwd,
@@ -163,7 +164,7 @@ impl Js {
     /// would produce.
     pub(super) fn bundle(&self, entry: &Layered) -> Result<Produced> {
         let entry = entry.display();
-        let import = fs::plain(fs::canonical(&entry));
+        let import = fs::plain(fs::canonical(&entry)?);
         let options = BundlerOptions {
             input: Some(vec![InputItem {
                 name: None,
@@ -184,10 +185,10 @@ impl Js {
             .map_err(|e| AssetError::js(entry.display(), e))?;
         self.gate.refused.clear();
         let output = self.runtime.block_on(bundler.generate()).map_err(|e| {
-            self.gate.refused.take().map_or_else(
-                || AssetError::js(entry.display(), e),
-                |path| AssetError::outside(path.display()),
-            )
+            self.gate
+                .refused
+                .take()
+                .unwrap_or_else(|| AssetError::js(entry.display(), e).into())
         })?;
         let mapped = output.assets.iter().find_map(|asset| match asset {
             Output::Chunk(chunk) if chunk.is_entry => chunk.sourcemap_filename.clone(),

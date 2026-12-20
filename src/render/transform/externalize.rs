@@ -137,7 +137,9 @@ impl ImageRef {
         let source = project
             .locate(vpath)
             .map_err(|why| ImageError::unresolved(vpath, why))?;
-        let digest = config.digest_of(&source);
+        let digest = config
+            .digest_of(&source)
+            .map_err(|why| ImageError::unreadable(vpath, why))?;
         let content = Self::rooted(&config.paths.content, root);
         let rel = Path::new(vpath)
             .strip_prefix(content)

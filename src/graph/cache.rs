@@ -227,6 +227,9 @@ pub struct Cache {
     /// Every URL this build serves a page at, to revalidate [`Entry::urls`].
     urls: HashSet<String>,
     objects: Objects,
+    /// Cached pages whose stored HTML could not be read this build, for the
+    /// caller to report once the pass is done.
+    unread: Vec<crate::error::FsError>,
 }
 
 impl Cache {
@@ -259,9 +262,10 @@ impl Cache {
             },
         );
         let fingerprint = Hash::of(&(config, inputs, Renderer::current()));
-        let root = crate::fs::canonical(root);
+        let root = crate::fs::canonical(root)?;
         Ok(Self {
             objects: Objects::new(&dir),
+            unread: Vec::new(),
             dir,
             enabled: config.cache.incremental,
             next: Manifest {
@@ -275,8 +279,8 @@ impl Cache {
             links: maps
                 .links
                 .entries()
-                .map(|(source, permalink)| (Portable(&root).key(source), permalink.to_owned()))
-                .collect(),
+                .map(|(source, permalink)| Ok((Portable(&root).key(source)?, permalink.to_owned())))
+                .collect::<std::result::Result<_, crate::error::FsError>>()?,
             srcsets: maps.srcsets.digests(),
             assets: maps.assets.served().clone(),
             urls: maps.links.urls().clone(),
@@ -310,8 +314,12 @@ impl Cache {
     /// What this build's backlinks are predicted from, never trusted: what a
     /// page is compiled with is checked against the graph this build produces,
     /// and the pages that disagree are compiled again.
+    ///
+    /// A page whose key cannot be worked out has none to predict from; the
+    /// same failure stops [`Cache::record`] once the page is compiled.
     pub fn recorded(&self, page: &Page) -> Option<&Outbound> {
-        Some(&self.prev.pages.get(&self.key(page))?.outputs.outbound)
+        let key = self.key(page).ok()?;
+        Some(&self.prev.pages.get(&key)?.outputs.outbound)
     }
 
     /// Cached HTML for `page` if still valid: its content fingerprint, every
@@ -340,7 +348,7 @@ impl Cache {
         if self.prev.config.as_ref() != Some(&self.config) {
             return Err(Miss::Config);
         }
-        let key = self.key(page);
+        let key = self.key(page).map_err(|_| Miss::Unkeyed)?;
         let entry = self.prev.pages.get(&key).ok_or(Miss::Unrecorded)?;
         if &entry.hash != fingerprint {
             return Err(Miss::Source);
@@ -363,7 +371,14 @@ impl Cache {
             return Err(probe.miss);
         }
         let entry = entry.clone();
-        let html = self.objects.read(&entry.blob).ok_or(Miss::Blob)?;
+        let html = match self.objects.read(&entry.blob) {
+            Ok(Some(html)) => html,
+            Ok(None) => return Err(Miss::Blob),
+            Err(error) => {
+                self.unread.push(error);
+                return Err(Miss::Blob);
+            }
+        };
         let outputs = entry.outputs.clone();
         self.next.pages.insert(key, entry);
         Ok((html, outputs))
@@ -415,17 +430,26 @@ impl Cache {
     }
 
     /// Whether every file a compile read still hashes to what it hashed then.
+    ///
+    /// One that cannot be read is not intact: the compile that follows reads it
+    /// and reports why, or no longer needs it.
     fn intact(&self, deps: &BTreeMap<PathBuf, Option<Hash>>) -> bool {
-        deps.iter()
-            .all(|(path, hash)| self.digests.of(&Portable(&self.root).resolve(path)) == *hash)
+        deps.iter().all(|(path, hash)| {
+            self.digests
+                .of(&Portable(&self.root).resolve(path))
+                .is_ok_and(|now| now == *hash)
+        })
     }
 
     /// The files a compile read, hashed and keyed the portable way the manifest
     /// stores them.
-    fn digested(&self, deps: &Deps) -> BTreeMap<PathBuf, Option<Hash>> {
+    fn digested(
+        &self,
+        deps: &Deps,
+    ) -> std::result::Result<BTreeMap<PathBuf, Option<Hash>>, crate::error::FsError> {
         deps.files()
             .iter()
-            .map(|p| (Portable(&self.root).key(p), self.digests.of(p)))
+            .map(|p| Ok((Portable(&self.root).key(p)?, self.digests.of(p)?)))
             .collect()
     }
 
@@ -435,12 +459,13 @@ impl Cache {
     ///
     /// The disk check is load-bearing: a bundle is written only by the build
     /// that compiles it, so a `dist` cleared behind the cache's back would
-    /// leave it missing forever.
+    /// leave it missing forever. One that cannot be looked at is compiled
+    /// again, and writing it says why.
     pub fn reuse_bundle(&mut self, id: &str, fingerprint: &Hash, path: &Path) -> bool {
         let roots = self.roots();
         let hit = self.enabled
             && self.prev.config.as_ref() == Some(&self.config)
-            && crate::fs::exists(path)
+            && matches!(crate::fs::exists(path), Ok(true))
             && self.prev.bundles.get(id).is_some_and(|entry| {
                 &entry.hash == fingerprint
                     && self.intact(&entry.deps)
@@ -465,7 +490,9 @@ impl Cache {
         let hit = self.enabled
             && self.prev.config.as_ref() == Some(&self.config)
             && self.prev.emitted.get(name) == Some(inputs)
-            && claims.iter().all(crate::fs::exists);
+            && claims
+                .iter()
+                .all(|claim| matches!(crate::fs::exists(claim), Ok(true)));
         if hit {
             self.next.emitted.insert(name.to_owned(), *inputs);
         }
@@ -478,9 +505,15 @@ impl Cache {
     }
 
     /// Record a freshly compiled bundle, so the next build can leave it alone.
-    pub fn record_bundle(&mut self, id: &str, fingerprint: Hash, deps: &Deps, reads: &Reads) {
+    pub fn record_bundle(
+        &mut self,
+        id: &str,
+        fingerprint: Hash,
+        deps: &Deps,
+        reads: &Reads,
+    ) -> Result<()> {
         let meta = self.roots().digests(reads);
-        let deps = self.digested(deps);
+        let deps = self.digested(deps)?;
         self.next.bundles.insert(
             id.to_owned(),
             Compiled {
@@ -489,12 +522,13 @@ impl Cache {
                 meta,
             },
         );
+        Ok(())
     }
 
     /// Record a freshly compiled page: its content fingerprint, its dependency
     /// hashes, the digests of the injected values it read, and the permalinks
     /// its links resolved against, staging its HTML for the object store.
-    pub fn record(&mut self, compiled: Recorded<'_>) {
+    pub fn record(&mut self, compiled: Recorded<'_>) -> Result<()> {
         let Recorded {
             page,
             fingerprint,
@@ -508,14 +542,14 @@ impl Cache {
             outputs,
         } = compiled;
         let meta = self.roots().digests(reads);
-        let deps = self.digested(deps);
+        let deps = self.digested(deps)?;
         let links = links
             .iter()
-            .map(|(path, permalink)| (Portable(&self.root).key(path), permalink.clone()))
-            .collect();
+            .map(|(path, permalink)| Ok((Portable(&self.root).key(path)?, permalink.clone())))
+            .collect::<std::result::Result<_, crate::error::FsError>>()?;
         let blob = Hash::of_bytes(html.as_bytes());
         self.next.pages.insert(
-            self.key(page),
+            self.key(page)?,
             Entry {
                 hash: fingerprint,
                 deps,
@@ -528,6 +562,7 @@ impl Cache {
                 outputs: outputs.clone(),
             },
         );
+        Ok(())
     }
 
     /// Record a page compiled again for its backlinks alone, keeping the
@@ -538,15 +573,15 @@ impl Cache {
     /// value reads go unchecked. The render-side records (`links`, `urls`,
     /// `srcsets`, `assets`) must not be unioned: a repair re-renders the whole
     /// page, so what it saw is the complete set.
-    pub fn relink(&mut self, compiled: Recorded<'_>) {
-        let key = self.key(compiled.page);
+    pub fn relink(&mut self, compiled: Recorded<'_>) -> Result<()> {
+        let key = self.key(compiled.page)?;
         let inherited = self
             .next
             .pages
             .get(&key)
             .map(|entry| (entry.deps.clone(), entry.meta.clone()))
             .unwrap_or_default();
-        self.record(compiled);
+        self.record(compiled)?;
         if let Some(entry) = self.next.pages.get_mut(&key) {
             let (deps, meta) = inherited;
             let fresh = std::mem::replace(&mut entry.deps, deps);
@@ -554,19 +589,30 @@ impl Cache {
             let fresh = std::mem::replace(&mut entry.meta, meta);
             entry.meta.extend(fresh);
         }
+        Ok(())
+    }
+
+    /// The cached pages that could not be read since the last call, each
+    /// compiled again instead.
+    pub fn unread(&mut self) -> Vec<crate::error::FsError> {
+        std::mem::take(&mut self.unread)
     }
 
     /// Persist the manifest and every referenced HTML blob, then drop objects
-    /// no longer referenced.
+    /// no longer referenced, which only warns: the output is complete by then.
     ///
     /// `outputs` supplies the HTML for freshly recorded pages; a cache hit's
     /// blob is already stored under the same address.
-    pub fn save<'a>(&self, outputs: impl IntoIterator<Item = (&'a Page, &'a str)>) -> Result<()> {
+    pub fn save<'a>(
+        &self,
+        outputs: impl IntoIterator<Item = (&'a Page, &'a str)>,
+        ui: &Ui,
+    ) -> Result<()> {
         crate::fs::create_dir_all(&self.dir)?;
         let html: BTreeMap<PathBuf, &str> = outputs
             .into_iter()
-            .map(|(page, html)| (self.key(page), html))
-            .collect();
+            .map(|(page, html)| Ok((self.key(page)?, html)))
+            .collect::<std::result::Result<_, crate::error::FsError>>()?;
         let blobs = self
             .next
             .pages
@@ -576,7 +622,10 @@ impl Cache {
         let json = serde_json::to_vec_pretty(&self.next)
             .map_err(|e| SerializeError::new(Artifact::Cache, e))?;
         Objects::atomic(&self.dir.join(MANIFEST), json.as_slice())?;
-        self.objects.prune(&self.live())
+        if let Err(source) = self.objects.prune(&self.live()) {
+            ui.warn(crate::error::warning::CacheUnpruned { source });
+        }
+        Ok(())
     }
 
     /// The blobs the next manifest still references; everything else in the
@@ -588,14 +637,14 @@ impl Cache {
     /// The manifest key for a page: portable (see [`Portable::key`]), with
     /// generated listings under a reserved prefix, since their fabricated
     /// source path could otherwise collide with a real page's.
-    fn key(&self, page: &Page) -> PathBuf {
-        let path = Portable(&self.root).key(&page.source);
-        match page.data {
+    fn key(&self, page: &Page) -> std::result::Result<PathBuf, crate::error::FsError> {
+        let path = Portable(&self.root).key(&page.source)?;
+        Ok(match page.data {
             Data::Generated { .. } => Path::new(GENERATED).join(path),
             #[cfg(feature = "markdown")]
             Data::Lowered { .. } => path,
             Data::Export | Data::Empty => path,
-        }
+        })
     }
 }
 
@@ -656,14 +705,16 @@ mod tests {
         let path = tmp.path().join("content/tags/rust.typ");
         let path = path.to_str().expect("utf-8 tempdir");
 
-        let real = cache.key(&page(path, Data::Empty));
-        let listing = cache.key(&page(
-            path,
-            Data::Generated {
-                dict: String::new(),
-                lists: Vec::new(),
-            },
-        ));
+        let real = cache.key(&page(path, Data::Empty)).unwrap();
+        let listing = cache
+            .key(&page(
+                path,
+                Data::Generated {
+                    dict: String::new(),
+                    lists: Vec::new(),
+                },
+            ))
+            .unwrap();
 
         assert_ne!(real, listing);
         assert!(listing.starts_with(GENERATED), "{listing:?}");
@@ -676,7 +727,9 @@ mod tests {
         let cache = cache(tmp.path());
         let path = tmp.path().join("content/posts/a.typ");
 
-        let key = cache.key(&page(path.to_str().expect("utf-8 tempdir"), Data::Empty));
+        let key = cache
+            .key(&page(path.to_str().expect("utf-8 tempdir"), Data::Empty))
+            .unwrap();
 
         assert_eq!(key, Path::new("content/posts/a.typ"));
     }
@@ -716,6 +769,9 @@ enum Miss {
     Assets,
     /// The recorded HTML is gone from the object store.
     Blob,
+    /// Its manifest key could not be worked out; recording it after the
+    /// compile fails with why.
+    Unkeyed,
 }
 
 impl Miss {
@@ -733,6 +789,7 @@ impl Miss {
             Self::Srcsets => "an image variant changed",
             Self::Assets => "an asset it references changed",
             Self::Blob => "its recorded html is gone",
+            Self::Unkeyed => "its source path could not be resolved",
         }
     }
 }

@@ -27,15 +27,15 @@ impl SiteMap {
     /// repository knows, and knows better than `date`, which is when the page
     /// was *published*: the two differ on every page edited after the fact, and
     /// `date` is what a crawler was told last time.
-    fn modified(page: &Page, history: &History, root: &Path) -> Option<String> {
+    fn modified(page: &Page, history: &History, root: &Path) -> Result<Option<String>> {
         if let Some(updated) = page.frontmatter.updated {
-            return Some(updated.to_string());
+            return Ok(Some(updated.to_string()));
         }
-        let key = crate::graph::Portable(root).key(&page.source);
-        history
+        let key = crate::graph::Portable(root).key(&page.source)?;
+        Ok(history
             .of(&key)
             .map(|changed| changed.committed().to_owned())
-            .or_else(|| page.frontmatter.date.map(|date| date.to_string()))
+            .or_else(|| page.frontmatter.date.map(|date| date.to_string())))
     }
 
     fn render(
@@ -45,24 +45,26 @@ impl SiteMap {
         config: &Config,
         history: &History,
         root: &Path,
-    ) -> String {
+    ) -> Result<String> {
+        let listed = pages
+            .iter()
+            .filter(|p| p.listed(config) && !p.frontmatter.excludes(Generated::Sitemap))
+            .map(|page| Ok((page, Self::modified(page, history, root)?)))
+            .collect::<Result<Vec<_>>>()?;
         let mut xml = Xml::document();
         let ns: &[(&str, &str)] = &[("xmlns", Self::XMLNS), ("xmlns:xhtml", Self::XHTML)];
         xml.nest("urlset", ns, |xml| {
-            for page in pages
-                .iter()
-                .filter(|p| p.listed(config) && !p.frontmatter.excludes(Generated::Sitemap))
-            {
+            for (page, modified) in &listed {
                 xml.nest("url", &[], |xml| {
                     xml.leaf("loc", &base.join(&page.permalink));
-                    if let Some(modified) = Self::modified(page, history, root) {
-                        xml.leaf("lastmod", &modified);
+                    if let Some(modified) = modified {
+                        xml.leaf("lastmod", modified);
                     }
                     Self::alternates(xml, base, &relations.of(page).translations, config);
                 });
             }
         });
-        xml.finish()
+        Ok(xml.finish())
     }
 
     /// The `hreflang` alternates for a translated page: one per edition plus an
@@ -118,7 +120,7 @@ impl Processor for SiteMap {
                 site.config,
                 site.history,
                 &site.config.root,
-            ),
+            )?,
         )?;
         out.wrote(&path);
         Ok(())

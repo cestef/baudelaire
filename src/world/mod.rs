@@ -78,7 +78,7 @@ impl Project {
     /// `theme` is already resolved, and must be the one the rest of the build
     /// layers assets from.
     pub fn new(config: &Config, mode: Mode, theme: Option<&crate::theme::Theme>) -> Result<Self> {
-        let project_root = crate::fs::canonical(&config.root);
+        let project_root = crate::fs::canonical(&config.root)?;
 
         let clock = Clock::system()?;
         let now = clock.now();
@@ -174,7 +174,7 @@ impl Project {
     /// A fingerprint over the faces the site ships and the font directories
     /// the environment lists, or `None` when there are neither; see
     /// [`fonts::Fonts::digest`] for why it is needed.
-    pub fn fonts(&self) -> Option<crate::graph::Hash> {
+    pub fn fonts(&self) -> Result<Option<crate::graph::Hash>> {
         self.fonts.digest()
     }
 
@@ -262,7 +262,7 @@ impl Project {
 
     /// Virtualize a filesystem path under the project root.
     pub fn virtualize(&self, path: &Path) -> Result<RootedPath> {
-        let canon = crate::fs::canonical(path);
+        let canon = crate::fs::canonical(path)?;
         let vpath = VirtualPath::virtualize(self.root(), &canon)?;
         Ok(RootedPath::new(VirtualRoot::Project, vpath))
     }
@@ -319,7 +319,7 @@ impl Project {
         );
         match result {
             Ok(module) => {
-                let deps = self.dependencies(&world);
+                let deps = self.dependencies(&world)?;
                 Ok((module, deps, world.reads_clock()))
             }
             Err(errs) => {
@@ -358,16 +358,19 @@ impl Project {
     /// The files a tracked compilation read, excluding its own `main` source,
     /// canonicalized where the path resolves and kept lexically where it does
     /// not, since a dependency that goes unrecorded can never invalidate.
-    pub fn dependencies<W: World>(&self, world: &Tracked<W>) -> Deps {
+    pub fn dependencies<W: World>(
+        &self,
+        world: &Tracked<W>,
+    ) -> std::result::Result<Deps, crate::error::FsError> {
         let main = world.main();
-        world
+        Ok(world
             .accessed()
             .into_iter()
             .filter(|id| *id != main)
             .filter_map(|id| self.path_of(id))
             .map(crate::fs::canonical)
-            .collect::<Vec<_>>()
-            .into()
+            .collect::<std::result::Result<Vec<_>, _>>()?
+            .into())
     }
 }
 

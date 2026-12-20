@@ -22,7 +22,7 @@ pub trait Source {
 
     /// `None` if this is not that kind of spec; the order in [`builtin`]
     /// settles a spec two sources would claim.
-    fn parse(&self, spec: &str) -> Option<Origin>;
+    fn parse(&self, spec: &str) -> Result<Option<Origin>>;
 
     /// How `update` finds the source that wrote a copy.
     fn owns(&self, origin: &Origin) -> bool;
@@ -157,8 +157,10 @@ impl Origin {
     /// A bare word nothing claimed is answered with the nearest shipped name:
     /// `albatross` is a typo, not a repository.
     pub fn parse(spec: &str) -> Result<Self> {
-        if let Some(origin) = builtin().iter().find_map(|source| source.parse(spec)) {
-            return Ok(origin);
+        for source in builtin() {
+            if let Some(origin) = source.parse(spec)? {
+                return Ok(origin);
+            }
         }
         if spec.contains(['/', ':', '@', '.']) {
             Err(ThemeError::unsupported(spec.to_owned()).into())

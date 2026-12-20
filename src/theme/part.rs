@@ -1,4 +1,3 @@
-use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -30,7 +29,7 @@ impl Part {
     pub fn open(&self) -> Result<Option<Root>> {
         match self.root.open_dir(self.name) {
             Ok(dir) => Ok(Some(dir)),
-            Err(error) if error.escaped() || error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) if error.escaped() || error.absent() => Ok(None),
             Err(error) => Err(error.into()),
         }
     }

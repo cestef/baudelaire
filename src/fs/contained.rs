@@ -81,13 +81,15 @@ mod tests {
         crate::fs::create_dir_all(&project).unwrap();
         crate::fs::create_dir_all(&outside).unwrap();
         crate::fs::write(outside.join("secret.svg"), "").unwrap();
-        std::os::unix::fs::symlink(&outside, project.join("escape")).unwrap();
+        crate::fs::symlink(&outside, project.join("escape")).unwrap();
 
         let rel = Contained::new("escape/secret.svg").expect("lexically contained");
 
         assert_eq!(rel.under(&project), project.join("escape/secret.svg"));
         assert!(
-            !crate::fs::canonical(rel.under(&project)).starts_with(crate::fs::canonical(&project))
+            !crate::fs::canonical(rel.under(&project))
+                .unwrap()
+                .starts_with(crate::fs::canonical(&project).unwrap())
         );
     }
 }

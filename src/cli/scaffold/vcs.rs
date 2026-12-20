@@ -7,7 +7,7 @@ use owo_colors::OwoColorize;
 
 use crate::cli::prompt::Prompt;
 use crate::error::Result;
-use crate::error::warning::{VcsFailed, VcsMissing, VcsUnrunnable};
+use crate::error::warning::{VcsFailed, VcsMissing, VcsUnprobed, VcsUnrunnable};
 use crate::ui::Ui;
 
 /// A version-control system baudelaire can initialize for a new project. Both
@@ -83,8 +83,16 @@ impl<'a> Repo<'a> {
     /// scaffolded either way.
     pub(super) fn setup(&self, ui: &Ui) {
         let tool = self.vcs.tool();
-        if crate::fs::exists(self.root.join(tool.marker)) {
-            return;
+        match crate::fs::exists(self.root.join(tool.marker)) {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(source) => {
+                ui.warn(VcsUnprobed {
+                    tool: tool.command,
+                    source,
+                });
+                return;
+            }
         }
         match Command::new(tool.command)
             .args(tool.args)

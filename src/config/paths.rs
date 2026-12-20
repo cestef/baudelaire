@@ -122,11 +122,17 @@ impl Paths {
     /// sweep runs every path looks alike, so the config is where it is caught.
     ///
     /// Entries resolve against `root` rather than the process cwd.
-    pub fn swallowed(&self, root: &Path) -> Option<(&'static str, &Path)> {
-        let dist = crate::fs::resolved(root.join(&self.dist));
-        self.trees()
-            .into_iter()
-            .find(|(_, path)| crate::fs::resolved(root.join(path)).starts_with(&dist))
+    pub fn swallowed(
+        &self,
+        root: &Path,
+    ) -> Result<Option<(&'static str, &Path)>, crate::error::FsError> {
+        let dist = crate::fs::resolved(root.join(&self.dist))?;
+        for (key, path) in self.trees() {
+            if crate::fs::resolved(root.join(path))?.starts_with(&dist) {
+                return Ok(Some((key, path)));
+            }
+        }
+        Ok(None)
     }
 
     /// The directories typst sees, as *it* spells them: relative to the project
@@ -136,17 +142,18 @@ impl Paths {
     /// Both sides go through [`crate::fs::resolved`], because either can be
     /// reached through a symlink and a lexical comparison would leave a
     /// configured directory looking like it sits outside its own root.
-    pub fn under(&self, root: &Path) -> Rooted {
-        let root = crate::fs::resolved(root);
-        let relative = |dir: &Path| {
-            let dir = crate::fs::resolved(dir);
-            dir.strip_prefix(&root)
-                .map_or_else(|_| dir.clone(), Path::to_path_buf)
+    pub fn under(&self, root: &Path) -> Result<Rooted, crate::error::FsError> {
+        let root = crate::fs::resolved(root)?;
+        let relative = |dir: &Path| -> Result<PathBuf, crate::error::FsError> {
+            let dir = crate::fs::resolved(dir)?;
+            Ok(dir
+                .strip_prefix(&root)
+                .map_or_else(|_| dir.clone(), Path::to_path_buf))
         };
-        Rooted {
-            content: relative(&self.content),
-            templates: relative(&self.templates),
-        }
+        Ok(Rooted {
+            content: relative(&self.content)?,
+            templates: relative(&self.templates)?,
+        })
     }
 }
 

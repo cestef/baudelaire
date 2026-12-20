@@ -25,6 +25,9 @@ pub(super) struct Handler {
     /// The handler's own [`Ui`] at the session's verbosity, so per-request
     /// logging honors `--quiet` without sharing the rebuild loop's writer.
     ui: Ui,
+    /// Editors started and not yet seen to exit, reaped on each open request
+    /// so none is left a zombie; held here because a reload replaces [`Route`].
+    editors: Mutex<Vec<std::process::Child>>,
 }
 
 /// What the server reads from, what URL prefix it strips, and how it opens a
@@ -107,18 +110,12 @@ impl Route {
     fn within(root: &Root, candidate: &Path) -> Result<Option<PathBuf>> {
         let resolved = match root.canonicalize(candidate) {
             Ok(resolved) => resolved,
-            Err(error)
-                if error.escaped()
-                    || matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                    ) =>
-            {
+            Err(error) if error.escaped() || error.absent() => {
                 return Ok(None);
             }
             Err(error) => return Err(error.into()),
         };
-        Ok(root.is_file(&resolved).then_some(resolved))
+        Ok(root.is_file(&resolved)?.then_some(resolved))
     }
 
     /// The site's own not-found page for `url`, when it emits one.
@@ -138,8 +135,8 @@ impl Route {
     }
 
     /// The bytes of `rel`, a path [`resolve`](Route::resolve) found.
-    fn read(&self, rel: &Path) -> Result<Vec<u8>> {
-        Ok(Root::open(&self.dist)?.read(rel)?)
+    fn read(&self, rel: &Path) -> std::result::Result<Vec<u8>, crate::error::FsError> {
+        Root::open(&self.dist)?.read(rel)
     }
 
     pub(super) fn new(config: &Config, addr: Option<SocketAddr>) -> Result<Self> {
@@ -207,7 +204,24 @@ impl Handler {
             route,
             live,
             ui: Ui::new(level),
+            editors: Mutex::default(),
         }
+    }
+
+    /// Forget the editors that have exited, warning for one that cannot be
+    /// asked; that one is dropped too, as asking again would fail the same way.
+    fn reap(&self) {
+        self.editors
+            .lock()
+            .retain_mut(|child| match child.try_wait() {
+                Ok(Some(_)) => false,
+                Ok(None) => true,
+                Err(source) => {
+                    self.ui
+                        .warn(crate::error::warning::EditorUnreaped { source });
+                    false
+                }
+            });
     }
 
     /// Run the request loop on its own thread (used while watching, so the main
@@ -230,7 +244,7 @@ impl Handler {
         let url = req.url().to_owned();
         if !self.route.lock().addressed_here(&req) {
             self.ui.request(421, &url);
-            let _ = req.respond(Response::empty(421));
+            self.send(req, &url, Response::empty(421));
             return;
         }
         if let Some(live) = &self.live
@@ -245,7 +259,7 @@ impl Handler {
         }
         let found = self.route.lock().resolve(&url);
         match found {
-            Ok(Some(Found::File(file))) => self.serve_file(req, &file, 200),
+            Ok(Some(Found::File(file))) => self.serve_file(req, &url, &file, 200),
             Ok(Some(Found::Slash(location))) => self.redirect(req, &url, &location),
             Ok(None) => self.respond_404(req, &url),
             Err(error) => self.failed(req, &url, &error),
@@ -258,18 +272,44 @@ impl Handler {
         if let Ok(header) = Header::from_bytes(b"Location", location.as_bytes()) {
             response = response.with_header(header);
         }
-        let _ = req.respond(response);
+        self.send(req, url, response);
+    }
+
+    /// Write `response`; a browser that hung up first is expected, anything
+    /// else is warned about.
+    fn send<R: std::io::Read>(&self, req: Request, url: &str, response: Response<R>) {
+        if let Err(source) = req.respond(response)
+            && !matches!(
+                source.kind(),
+                std::io::ErrorKind::BrokenPipe
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            )
+        {
+            self.ui.warn(crate::error::warning::ResponseUnsent {
+                url: url.to_owned(),
+                source,
+            });
+        }
     }
 
     /// Serve a file under `status` with content-type guessing, injecting the
-    /// live-reload client into HTML when live reload is enabled.
-    fn serve_file(&self, req: Request, path: &Path, status: u16) {
+    /// live-reload client into HTML when live reload is enabled. A file a
+    /// rebuild removed since it was found answers 404, as it would a moment later.
+    fn serve_file(&self, req: Request, url: &str, path: &Path, status: u16) {
         let mime = Mime::of(path);
         let read = self.route.lock().read(path);
         let mut body = match read {
             Ok(body) => body,
+            Err(error) if error.absent() => {
+                if status != 404 {
+                    self.ui.request(404, url);
+                }
+                self.send(req, url, Response::empty(404));
+                return;
+            }
             Err(error) => {
-                self.failed(req, &path.display().to_string(), &error);
+                self.failed(req, url, &error.into());
                 return;
             }
         };
@@ -280,26 +320,29 @@ impl Handler {
         if let Ok(header) = Header::from_bytes(b"Content-Type", mime.header().as_bytes()) {
             response = response.with_header(header);
         }
-        let _ = req.respond(response);
+        self.send(req, url, response);
     }
 
     /// Answer 500 and say why on the terminal, where the author is looking.
     fn failed(&self, req: Request, url: &str, error: &crate::error::BaudelaireErrorKind) {
         self.ui.request(500, url);
         self.ui.fail(error);
-        let _ = req.respond(Response::empty(500));
+        self.send(req, url, Response::empty(500));
     }
 
     /// Respond with the site's own not-found page when it emits one (the same
     /// file a static host serves for unmatched URLs), else an empty 404.
     fn respond_404(&self, req: Request, url: &str) {
-        self.ui.request(404, url);
         let found = self.route.lock().missing(url);
         match found {
             Err(error) => self.failed(req, url, &error),
-            Ok(Some(page)) => self.serve_file(req, &page, 404),
+            Ok(Some(page)) => {
+                self.ui.request(404, url);
+                self.serve_file(req, url, &page, 404);
+            }
             Ok(None) => {
-                let _ = req.respond(Response::empty(404));
+                self.ui.request(404, url);
+                self.send(req, url, Response::empty(404));
             }
         }
     }
@@ -308,14 +351,21 @@ impl Handler {
     /// request is: same-origin, parseable, and naming one of the project's own
     /// files.
     fn open(&self, req: Request, url: &str) {
-        let outcome = self.launch(&req, url);
+        self.reap();
+        let outcome = self
+            .launch(&req, url)
+            .map(|child| self.editors.lock().push(child));
         let status = outcome.as_ref().err().map_or(200, Unopenable::status);
         self.ui.request(status, url);
         let body = outcome.err().map(|why| why.body()).unwrap_or_default();
-        let _ = req.respond(Response::from_string(body).with_status_code(status));
+        self.send(
+            req,
+            url,
+            Response::from_string(body).with_status_code(status),
+        );
     }
 
-    fn launch(&self, req: &Request, url: &str) -> Result<(), Unopenable> {
+    fn launch(&self, req: &Request, url: &str) -> Result<std::process::Child, Unopenable> {
         if !Self::same_origin(req) {
             return Err(Unopenable::Foreign);
         }
@@ -509,11 +559,11 @@ mod tests {
     #[cfg(unix)]
     fn a_symlink_out_of_the_served_root_is_refused() {
         let (tmp, route) = served();
-        std::os::unix::fs::symlink(tmp.path().join("secret.txt"), route.dist.join("leak.txt"))
+        crate::fs::symlink(tmp.path().join("secret.txt"), route.dist.join("leak.txt"))
             .expect("symlink");
         assert_eq!(route.resolve("/leak.txt").unwrap(), None);
 
-        std::os::unix::fs::symlink("index.html", route.dist.join("alias.html")).expect("symlink");
+        crate::fs::symlink("index.html", route.dist.join("alias.html")).expect("symlink");
         assert_eq!(
             route.resolve("/alias.html").unwrap(),
             Some(Found::File("index.html".into()))

@@ -30,11 +30,12 @@ impl Prune {
     /// Prune `dist`, keeping the asset tree, the build cache and everything
     /// `keep` matches untouched.
     pub fn new(dist: Root, asset_dist: &Path, cache: &Path, keep: &[String]) -> Result<Self> {
-        let protected = [asset_dist, cache]
-            .into_iter()
-            .filter_map(|path| Self::within(&dist, path))
-            .map(|rel| Self::resolved(&dist, &rel))
-            .collect::<Result<_>>()?;
+        let mut protected = Vec::new();
+        for path in [asset_dist, cache] {
+            if let Some(rel) = Self::within(&dist, path)? {
+                protected.push(Self::resolved(&dist, &rel)?);
+            }
+        }
         let spared = keep
             .iter()
             .map(|pattern| {
@@ -54,15 +55,19 @@ impl Prune {
     /// directory left empty (`dirs` comes back children-first, so a
     /// still-populated one simply errors and is ignored). Returns the number
     /// of files removed.
-    pub fn run(&self, keep: &[PathBuf]) -> Result<usize> {
+    /// An emptied directory that cannot be removed is warned about, the files
+    /// it held being gone already.
+    pub fn run(&self, keep: &[PathBuf], ui: &crate::ui::Ui) -> Result<usize> {
         if !self.owns(Path::new(""))? {
             return Ok(0);
         }
-        let keep: BTreeSet<PathBuf> = keep
-            .iter()
-            .filter_map(|path| Self::within(&self.dist, path))
-            .map(|rel| Self::resolved(&self.dist, &rel))
-            .collect::<Result<_>>()?;
+        let mut kept = BTreeSet::new();
+        for path in keep {
+            if let Some(rel) = Self::within(&self.dist, path)? {
+                kept.insert(Self::resolved(&self.dist, &rel)?);
+            }
+        }
+        let keep = kept;
         let tree = self
             .dist
             .beneath()
@@ -73,26 +78,32 @@ impl Prune {
             if keep.contains(&Self::resolved(&self.dist, file)?) || self.spared(file) {
                 continue;
             }
-            self.dist.remove_file(file)?;
-            removed += 1;
+            if crate::fs::present(self.dist.remove_file(file))?.is_some() {
+                removed += 1;
+            }
         }
-        for dir in &tree.dirs {
-            self.dist.remove_empty_dir(dir)?;
+        let kept: Vec<_> = tree
+            .dirs
+            .iter()
+            .filter_map(|dir| self.dist.remove_empty_dir(dir).err())
+            .collect();
+        if !kept.is_empty() {
+            ui.warn(crate::error::warning::PruneKept { errors: kept });
         }
         Ok(removed)
     }
 
     /// `path` relative to `dist`, lexically when it is spelled under it and
     /// through canonicalization when it is spelled another way.
-    fn within(dist: &Root, path: &Path) -> Option<PathBuf> {
-        let rel = path.strip_prefix(dist.path()).ok().map(Path::to_path_buf);
-        rel.or_else(|| {
-            let base = fs::canonical(dist.path());
-            fs::canonical(path)
-                .strip_prefix(base)
-                .ok()
-                .map(Path::to_path_buf)
-        })
+    fn within(dist: &Root, path: &Path) -> Result<Option<PathBuf>> {
+        if let Ok(rel) = path.strip_prefix(dist.path()) {
+            return Ok(Some(rel.to_path_buf()));
+        }
+        let base = fs::canonical(dist.path())?;
+        Ok(fs::canonical(path)?
+            .strip_prefix(base)
+            .ok()
+            .map(Path::to_path_buf))
     }
 
     /// `rel` with its symlinks resolved inside `dist`, or as written when it
@@ -100,9 +111,7 @@ impl Prune {
     fn resolved(dist: &Root, rel: &Path) -> Result<PathBuf> {
         match dist.canonicalize(rel) {
             Ok(resolved) => Ok(resolved),
-            Err(error) if error.escaped() || error.kind() == std::io::ErrorKind::NotFound => {
-                Ok(rel.to_path_buf())
-            }
+            Err(error) if error.escaped() || error.absent() => Ok(rel.to_path_buf()),
             Err(error) => Err(error.into()),
         }
     }
@@ -153,12 +162,12 @@ mod tests {
             &[],
         )
         .unwrap()
-        .run(&keep)
+        .run(&keep, &crate::ui::Ui::new(crate::ui::Level::Silent))
         .unwrap();
         assert_eq!(removed, 1);
-        assert!(crate::fs::exists(root.join("a/index.html")));
-        assert!(!crate::fs::exists(root.join("b/index.html")));
-        assert!(!crate::fs::exists(root.join("b")));
+        assert!(crate::fs::exists(root.join("a/index.html")).unwrap());
+        assert!(!crate::fs::exists(root.join("b/index.html")).unwrap());
+        assert!(!crate::fs::exists(root.join("b")).unwrap());
     }
 
     #[test]
@@ -172,10 +181,10 @@ mod tests {
             &[],
         )
         .unwrap()
-        .run(&keep)
+        .run(&keep, &crate::ui::Ui::new(crate::ui::Level::Silent))
         .unwrap();
         assert_eq!(removed, 0);
-        assert!(crate::fs::exists(root.join("assets/app.abc123.js")));
+        assert!(crate::fs::exists(root.join("assets/app.abc123.js")).unwrap());
     }
 
     #[test]
@@ -185,7 +194,7 @@ mod tests {
         let outside = root.parent().unwrap().join("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("secret.txt"), b"x").unwrap();
-        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        crate::fs::symlink(&outside, root.join("linked")).unwrap();
 
         let removed = Prune::new(
             Root::open(&root).unwrap(),
@@ -194,11 +203,14 @@ mod tests {
             &[],
         )
         .unwrap()
-        .run(&[root.join("a/index.html")])
+        .run(
+            &[root.join("a/index.html")],
+            &crate::ui::Ui::new(crate::ui::Level::Silent),
+        )
         .unwrap();
 
         assert_eq!(removed, 0);
-        assert!(crate::fs::exists(outside.join("secret.txt")));
+        assert!(crate::fs::exists(outside.join("secret.txt")).unwrap());
     }
 
     #[test]
@@ -212,13 +224,13 @@ mod tests {
             &["themes/**".to_owned()],
         )
         .unwrap()
-        .run(&keep)
+        .run(&keep, &crate::ui::Ui::new(crate::ui::Level::Silent))
         .unwrap();
 
         assert_eq!(removed, 1, "only the orphan outside the glob");
-        assert!(crate::fs::exists(root.join("themes/spleen/index.html")));
-        assert!(crate::fs::exists(root.join("themes")));
-        assert!(!crate::fs::exists(root.join("stale.html")));
+        assert!(crate::fs::exists(root.join("themes/spleen/index.html")).unwrap());
+        assert!(crate::fs::exists(root.join("themes")).unwrap());
+        assert!(!crate::fs::exists(root.join("stale.html")).unwrap());
     }
 
     #[test]
@@ -231,12 +243,15 @@ mod tests {
             &["*.pdf".to_owned()],
         )
         .unwrap()
-        .run(&[root.join("page.html")])
+        .run(
+            &[root.join("page.html")],
+            &crate::ui::Ui::new(crate::ui::Level::Silent),
+        )
         .unwrap();
 
         assert_eq!(removed, 1);
-        assert!(crate::fs::exists(root.join("paper.pdf")));
-        assert!(!crate::fs::exists(root.join("deep/other.pdf")));
+        assert!(crate::fs::exists(root.join("paper.pdf")).unwrap());
+        assert!(!crate::fs::exists(root.join("deep/other.pdf")).unwrap());
     }
 
     #[test]
@@ -261,11 +276,11 @@ mod tests {
             &[],
         )
         .unwrap()
-        .run(&[])
+        .run(&[], &crate::ui::Ui::new(crate::ui::Level::Silent))
         .unwrap();
         assert_eq!(removed, 2);
-        assert!(crate::fs::exists(root.join("assets/a.js")));
-        assert!(!crate::fs::exists(root.join("x.html")));
-        assert!(!crate::fs::exists(root.join("d")));
+        assert!(crate::fs::exists(root.join("assets/a.js")).unwrap());
+        assert!(!crate::fs::exists(root.join("x.html")).unwrap());
+        assert!(!crate::fs::exists(root.join("d")).unwrap());
     }
 }

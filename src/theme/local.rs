@@ -60,8 +60,10 @@ impl Local {
 
     /// `~` expanded, and the path made absolute, because the record it lands in
     /// is read from wherever the next run happens to be.
-    fn resolve(spec: &str) -> PathBuf {
-        crate::fs::plain(crate::fs::canonical(crate::fs::expanded(spec)))
+    fn resolve(spec: &str) -> Result<PathBuf> {
+        Ok(crate::fs::plain(crate::fs::canonical(
+            crate::fs::expanded(spec),
+        )?))
     }
 }
 
@@ -72,10 +74,10 @@ impl Source for Local {
 
     /// A spec that says it is a path, or one that is: an existing directory is
     /// claimed however it is spelled, so `themes/plume` works without a `./`.
-    fn parse(&self, spec: &str) -> Option<Origin> {
+    fn parse(&self, spec: &str) -> Result<Option<Origin>> {
         let looks = Self::PREFIXES.iter().any(|prefix| spec.starts_with(prefix));
-        let path = Self::resolve(spec);
-        (looks || crate::fs::is_dir(&path)).then_some(Origin::Path { path })
+        let path = Self::resolve(spec)?;
+        Ok((looks || crate::fs::is_dir(&path)?).then_some(Origin::Path { path }))
     }
 
     fn owns(&self, origin: &Origin) -> bool {
@@ -100,9 +102,15 @@ mod tests {
         let dir = tmp.path().join("plume");
         crate::fs::create_dir_all(&dir).expect("mkdir");
 
-        assert!(Local.parse("./nowhere").is_some(), "a spelling is enough");
-        assert!(Local.parse(&dir.display().to_string()).is_some());
-        assert!(Local.parse("plume").is_none(), "a bare word is a name");
+        assert!(
+            Local.parse("./nowhere").unwrap().is_some(),
+            "a spelling is enough"
+        );
+        assert!(Local.parse(&dir.display().to_string()).unwrap().is_some());
+        assert!(
+            Local.parse("plume").unwrap().is_none(),
+            "a bare word is a name"
+        );
     }
 
     #[test]
@@ -147,9 +155,8 @@ mod tests {
         crate::fs::create_dir_all(dir.join("static")).expect("mkdir");
         crate::fs::write(tmp.path().join("secret"), "s3cret").expect("write");
         crate::fs::write(dir.join("theme.kdl"), "lang \"fr\"\n").expect("write");
-        std::os::unix::fs::symlink(tmp.path().join("secret"), dir.join("static/leak"))
-            .expect("link");
-        std::os::unix::fs::symlink(tmp.path(), dir.join("up")).expect("link");
+        crate::fs::symlink(tmp.path().join("secret"), dir.join("static/leak")).expect("link");
+        crate::fs::symlink(tmp.path(), dir.join("up")).expect("link");
 
         let fetched = Local
             .fetch(&Origin::Path { path: dir }, &Fetching::default())

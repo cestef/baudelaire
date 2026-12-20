@@ -44,9 +44,9 @@ impl Hash {
         dir.join(Self::OBJECTS).join(shard).join(&hex)
     }
 
-    /// Hash a file's bytes, or `None` if it can't be read.
-    pub fn of_file(path: &Path) -> Option<Self> {
-        Some(Self::of_bytes(&crate::fs::read(path).ok()?))
+    /// Hash a file's bytes, or `None` when nothing is there.
+    pub fn of_file(path: &Path) -> Result<Option<Self>, crate::error::FsError> {
+        Ok(crate::fs::present(crate::fs::read(path))?.map(|bytes| Self::of_bytes(&bytes)))
     }
 
     /// Hash arbitrary bytes.

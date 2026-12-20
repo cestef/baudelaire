@@ -40,12 +40,12 @@ impl Sass {
             .style(OutputStyle::Expanded)
             .load_paths(&ctx.roots)
             .fs(&reads);
-        Ok(grass::from_path(file, &options).map_err(|e| {
-            reads.refused.take().map_or_else(
-                || AssetError::sass(file.display(), e),
-                |path| AssetError::outside(path.display()),
-            )
-        })?)
+        grass::from_path(file, &options).map_err(|e| {
+            reads
+                .refused
+                .take()
+                .unwrap_or_else(|| AssetError::sass(file.display(), e).into())
+        })
     }
 }
 
@@ -60,7 +60,7 @@ struct Reads<'a> {
 
 impl grass::Fs for Reads<'_> {
     fn is_dir(&self, path: &Path) -> bool {
-        self.confine.is_dir(path)
+        self.confine.is_dir(path, &self.refused)
     }
 
     fn is_file(&self, path: &Path) -> bool {
@@ -74,7 +74,7 @@ impl grass::Fs for Reads<'_> {
     }
 
     fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf> {
-        self.confine.canonicalize(path)
+        self.confine.canonicalize(path, &self.refused)
     }
 }
 

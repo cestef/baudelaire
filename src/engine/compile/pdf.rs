@@ -35,7 +35,7 @@ impl Sidecar for Pdf {
     fn source(&self, cx: &Cx<'_>, page: &Page, rooted: &RootedPath) -> Result<String> {
         let template = &cx.config.artifacts.pdf.pages.template;
         cx.prepare
-            .bind(page, rooted, &cx.prepare.dir(template), template)
+            .bind(page, rooted, &cx.prepare.dir(template)?, template)
     }
 
     /// Identified by the page's permalink, which is stable across builds and

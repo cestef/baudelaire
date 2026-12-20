@@ -91,16 +91,12 @@ impl Root {
         self.run(Op::Remove, rel, |dir| dir.remove_dir(rel))
     }
 
-    /// Remove the directory at `rel` unless something is still inside it or it
-    /// is a link: both leave the tree as asked, anything else is a failure.
+    /// Remove the directory at `rel` unless something is still inside it, it is
+    /// a link, or it is already gone: each leaves the tree as asked, anything
+    /// else is a failure.
     pub fn remove_empty_dir(&self, rel: impl AsRef<Path>) -> Outcome<()> {
         match self.remove_dir(rel) {
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::DirectoryNotEmpty | io::ErrorKind::NotADirectory
-                ) =>
-            {
+            Err(error) if error.absent() || error.kind() == io::ErrorKind::DirectoryNotEmpty => {
                 Ok(())
             }
             other => other,
@@ -157,16 +153,23 @@ impl Root {
         })
     }
 
-    pub fn is_file(&self, rel: impl AsRef<Path>) -> bool {
-        self.dir.is_file(rel)
+    /// What is at `rel`, following links, or `None` when nothing is; a link
+    /// out of the root is an error, as every other address through it is.
+    fn inspect(&self, rel: impl AsRef<Path>) -> Outcome<Option<Metadata>> {
+        let rel = rel.as_ref();
+        super::present(self.run(Op::Inspect, rel, |dir| dir.metadata(rel)))
     }
 
-    pub fn is_dir(&self, rel: impl AsRef<Path>) -> bool {
-        self.dir.is_dir(rel)
+    pub fn is_file(&self, rel: impl AsRef<Path>) -> Outcome<bool> {
+        Ok(self.inspect(rel)?.is_some_and(|meta| meta.is_file()))
     }
 
-    pub fn exists(&self, rel: impl AsRef<Path>) -> bool {
-        self.dir.exists(rel)
+    pub fn is_dir(&self, rel: impl AsRef<Path>) -> Outcome<bool> {
+        Ok(self.inspect(rel)?.is_some_and(|meta| meta.is_dir()))
+    }
+
+    pub fn exists(&self, rel: impl AsRef<Path>) -> Outcome<bool> {
+        Ok(self.inspect(rel)?.is_some())
     }
 
     /// The directory at `rel` as a root of its own, which cannot leave it.

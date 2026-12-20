@@ -40,7 +40,7 @@ impl Sidecar for Card {
     /// also carries.
     fn source(&self, cx: &Cx<'_>, page: &Page, rooted: &RootedPath) -> Result<String> {
         let template = &cx.config.artifacts.cards.template;
-        Ok(Self::module(cx, page, rooted, &cx.prepare.dir(template)))
+        Ok(Self::module(cx, page, rooted, &cx.prepare.dir(template)?))
     }
 
     fn encode(&self, laid: &Laid, page: &Page) -> Result<Vec<u8>> {

@@ -140,7 +140,7 @@ pub struct Inputs<'a> {
 }
 
 impl Renderer {
-    pub fn new(inputs: Inputs<'_>) -> Self {
+    pub fn new(inputs: Inputs<'_>) -> Result<Self, crate::error::FsError> {
         let Inputs {
             pages,
             entities,
@@ -151,8 +151,8 @@ impl Renderer {
             content,
             sources,
         } = inputs;
-        Self {
-            links: LinkMap::new(pages, root, sources),
+        Ok(Self {
+            links: LinkMap::new(pages, root, sources)?,
             entities,
             content,
             assets,
@@ -161,7 +161,7 @@ impl Renderer {
             root: root.to_path_buf(),
             transforms: Transforms::builtin(),
             lints: lint::Rules::builtin(),
-        }
+        })
     }
 
     /// The site-wide maps every page's probes are checked against, for the

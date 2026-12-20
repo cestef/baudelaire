@@ -529,7 +529,7 @@ mod tests {
         let out = tmp.path().join("dist");
         crate::fs::create_dir_all(&out).unwrap();
         crate::fs::write(tmp.path().join("secret"), "s3cret").unwrap();
-        std::os::unix::fs::symlink(tmp.path().join("secret"), out.join("leak")).unwrap();
+        crate::fs::symlink(tmp.path().join("secret"), out.join("leak")).unwrap();
         let dist = dist(&out, 1);
 
         assert_eq!(dist.files, ["000.html"]);

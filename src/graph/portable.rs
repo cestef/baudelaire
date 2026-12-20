@@ -13,7 +13,7 @@ pub struct Portable<'a>(pub &'a Path);
 impl Portable<'_> {
     /// A path as a manifest stores it: relative to the project root when it
     /// lies under it (so a warm cache survives the site moving), absolute
-    /// otherwise — the typst package cache is machine-global anyway. Never
+    /// otherwise (the typst package cache is machine-global anyway). Never
     /// relative to the process's working directory, and never dependent on
     /// whether the file exists yet: one path has exactly one key.
     ///
@@ -21,17 +21,17 @@ impl Portable<'_> {
     /// written yet must key exactly like the page that later appears there, or
     /// the recorded `None` keeps reading as "nothing here" and the page that
     /// probed stays a hit with a broken link.
-    pub fn key(&self, path: &Path) -> PathBuf {
-        let resolved = crate::fs::resolved(path);
+    pub fn key(&self, path: &Path) -> Result<PathBuf, crate::error::FsError> {
+        let resolved = crate::fs::resolved(path)?;
         let absolute = if resolved.is_absolute() {
             resolved
         } else {
             self.0.join(resolved)
         };
-        absolute
+        Ok(absolute
             .strip_prefix(self.0)
             .unwrap_or(&absolute)
-            .to_path_buf()
+            .to_path_buf())
     }
 
     /// The inverse of [`key`](Self::key): a stored key back to a real path.
@@ -54,29 +54,31 @@ mod tests {
     fn keys_do_not_depend_on_whether_the_file_exists() {
         let tmp = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        let root = crate::fs::canonical(tmp.path());
+        let root = crate::fs::canonical(tmp.path()).unwrap();
         let keys = Portable(&root);
 
         crate::fs::write(root.join("layout.typ"), "").unwrap();
-        let inside = keys.key(&root.join("layout.typ"));
+        let inside = keys.key(&root.join("layout.typ")).unwrap();
         assert_eq!(inside, Path::new("layout.typ"));
         assert_eq!(keys.resolve(&inside), root.join("layout.typ"));
 
-        let external = crate::fs::canonical(outside.path()).join("theme.typ");
+        let external = crate::fs::canonical(outside.path())
+            .unwrap()
+            .join("theme.typ");
         crate::fs::write(&external, "").unwrap();
-        let key = keys.key(&external);
+        let key = keys.key(&external).unwrap();
         assert_eq!(key, external);
         assert_eq!(keys.resolve(&key), external);
 
         crate::fs::create_dir_all(root.join("vault/posts")).unwrap();
         crate::fs::create_dir_all(root.join("content")).unwrap();
-        std::os::unix::fs::symlink(root.join("vault/posts"), root.join("content/posts")).unwrap();
+        crate::fs::symlink(root.join("vault/posts"), root.join("content/posts")).unwrap();
         let missing = root.join("content/posts/b.typ");
-        let before = keys.key(&missing);
+        let before = keys.key(&missing).unwrap();
         crate::fs::write(root.join("vault/posts/b.typ"), "").unwrap();
         assert_eq!(
             before,
-            keys.key(&missing),
+            keys.key(&missing).unwrap(),
             "a path must key the same before and after the file appears"
         );
         assert_eq!(before, Path::new("vault/posts/b.typ"));

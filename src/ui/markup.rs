@@ -701,7 +701,7 @@ mod tests {
     fn sources() -> Vec<std::path::PathBuf> {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for path in crate::fs::read_dir(dir).expect("a readable directory") {
-                if crate::fs::is_dir(&path) {
+                if crate::fs::is_dir(&path).expect("a probeable path") {
                     if path.file_name().is_some_and(|n| n == "tests") {
                         continue;
                     }

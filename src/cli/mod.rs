@@ -694,14 +694,12 @@ mod tests {
     #[test]
     fn a_target_containing_the_project_is_not_removable() {
         let root = Path::new("/home/me/site");
-        assert!(!CleanArgs::removable(Path::new("/home/me/site"), root));
-        assert!(!CleanArgs::removable(Path::new("/home/me"), root));
-        assert!(!CleanArgs::removable(Path::new("/"), root));
-        assert!(CleanArgs::removable(
-            Path::new("/home/me/site/public"),
-            root
-        ));
-        assert!(CleanArgs::removable(Path::new("/srv/www"), root));
+        let removable = |dir: &str| CleanArgs::removable(Path::new(dir), root).unwrap();
+        assert!(!removable("/home/me/site"));
+        assert!(!removable("/home/me"));
+        assert!(!removable("/"));
+        assert!(removable("/home/me/site/public"));
+        assert!(removable("/srv/www"));
     }
 
     #[test]

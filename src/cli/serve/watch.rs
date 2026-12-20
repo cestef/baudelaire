@@ -9,7 +9,7 @@ use wax::{Glob, Program};
 use crate::cli::Root;
 use crate::config::Config;
 use crate::error::serve::ServeError;
-use crate::error::{ContentError, Result};
+use crate::error::{ContentError, FsError, Result};
 
 /// Debounced file watcher over the session's watch roots.
 pub(super) struct Watcher {
@@ -35,7 +35,7 @@ impl Watcher {
         let mut debouncer = new_debouncer(Duration::from_millis(500), None, handler)
             .map_err(ServeError::watcher_init)?;
         for (dir, mode) in watches {
-            if Filter::watchable(dir) {
+            if Filter::watchable(dir)? {
                 debouncer
                     .watch(dir, *mode)
                     .map_err(|e| ServeError::watch(dir, e))?;
@@ -81,23 +81,25 @@ impl Filter {
     pub(super) fn new(config: &Config, root: &Root, config_path: &Path) -> Result<Self> {
         use notify::RecursiveMode::{NonRecursive, Recursive};
         let base = root.path().to_path_buf();
-        let cache = Self::absolute(&base, Path::new(crate::config::Config::SCRATCH));
-        let trees = Self::roots(config).map(|dir| Self::absolute(&base, dir));
+        let cache = Self::absolute(&base, Path::new(crate::config::Config::SCRATCH))?;
+        let [content, templates, assets, statics] =
+            Self::roots(config).map(|dir| Self::absolute(&base, dir));
+        let trees = [content?, templates?, assets?, statics?];
         let mut watches: Vec<(PathBuf, notify::RecursiveMode)> = Vec::new();
         for dir in &trees {
             Self::observe(&mut watches, dir.clone(), Recursive);
         }
         let config_dir = match config_path.parent() {
-            Some(dir) if !dir.as_os_str().is_empty() => Self::absolute(&base, dir),
+            Some(dir) if !dir.as_os_str().is_empty() => Self::absolute(&base, dir)?,
             _ => base.clone(),
         };
         Self::observe(&mut watches, config_dir, NonRecursive);
-        let config_file = Self::absolute(&base, config_path);
+        let config_file = Self::absolute(&base, config_path)?;
         let include = config.paths.globs()?;
         for glob in &include {
             let (prefix, _) = glob.clone().partition();
             if !prefix.as_os_str().is_empty() {
-                Self::observe(&mut watches, Self::absolute(&base, &prefix), Recursive);
+                Self::observe(&mut watches, Self::absolute(&base, &prefix)?, Recursive);
             }
         }
         let sourced: Vec<PathBuf> = config
@@ -105,14 +107,14 @@ impl Filter {
             .sources
             .iter()
             .map(|(_, path)| Self::absolute(&base, path))
-            .collect();
+            .collect::<std::result::Result<_, FsError>>()?;
         for file in &sourced {
             if let Some(dir) = file.parent() {
                 Self::observe(&mut watches, dir.to_path_buf(), NonRecursive);
             }
         }
         let exclude = Self::compile("exclude", &config.serve.exclude)?;
-        let dist = Self::absolute(&base, &config.paths.dist);
+        let dist = Self::absolute(&base, &config.paths.dist)?;
         Ok(Self {
             root: base,
             trees,
@@ -168,17 +170,23 @@ impl Filter {
 
     /// Whether a directory can be watched at all: notify refuses one that is
     /// not there.
-    fn watchable(dir: &Path) -> bool {
+    fn watchable(dir: &Path) -> std::result::Result<bool, FsError> {
         crate::fs::exists(dir)
     }
 
     /// The source trees actually registered, in the relative spelling the
     /// banner prints: [`Filter::roots`] minus the ones that are not on disk.
-    pub(super) fn registered<'a>(config: &'a Config, root: &Root) -> Vec<&'a Path> {
-        Self::roots(config)
-            .into_iter()
-            .filter(|dir| Self::watchable(&root.join(dir)))
-            .collect()
+    pub(super) fn registered<'a>(
+        config: &'a Config,
+        root: &Root,
+    ) -> std::result::Result<Vec<&'a Path>, FsError> {
+        let mut registered = Vec::new();
+        for dir in Self::roots(config) {
+            if Self::watchable(&root.join(dir))? {
+                registered.push(dir);
+            }
+        }
+        Ok(registered)
     }
 
     /// A path in the one form this filter compares in: absolute, and canonical
@@ -186,7 +194,7 @@ impl Filter {
     /// reports events under the path it was registered with. `resolved`, not
     /// `canonical`, so a path that does not exist yet spells the same as it
     /// will once it appears.
-    fn absolute(root: &Path, path: &Path) -> PathBuf {
+    fn absolute(root: &Path, path: &Path) -> std::result::Result<PathBuf, FsError> {
         let joined = if path.is_absolute() {
             path.to_path_buf()
         } else {
@@ -211,11 +219,11 @@ impl Filter {
         &self.watches
     }
 
-    /// Whether a changed path is the session's config file. Canonicalized when
-    /// possible so a symlinked event path still matches; falls back to a raw
-    /// compare when the file is mid-rename (deleted, about to reappear).
-    pub(super) fn is_config(&self, path: &Path) -> bool {
-        crate::fs::canonical(path) == self.config
+    /// Whether a changed path is the session's config file. Canonicalized so a
+    /// symlinked event path still matches; one mid-rename (deleted, about to
+    /// reappear) compares as spelled.
+    pub(super) fn is_config(&self, path: &Path) -> std::result::Result<bool, FsError> {
+        Ok(crate::fs::canonical(path)? == self.config)
     }
 
     /// Whether a changed path should trigger a rebuild: anything inside one of
@@ -223,21 +231,21 @@ impl Filter {
     /// the session's own config file. Membership of a tree, never a file
     /// extension; nothing the build itself writes counts, or every build would
     /// queue the next one.
-    pub(super) fn is_relevant(&self, path: &Path) -> bool {
+    pub(super) fn is_relevant(&self, path: &Path) -> std::result::Result<bool, FsError> {
         if path.starts_with(&self.scratch) || path.starts_with(&self.dist) {
-            return false;
+            return Ok(false);
         }
         let rel = path.strip_prefix(&self.root).unwrap_or(path);
         if self.exclude.iter().any(|g| g.is_match(rel)) {
-            return false;
+            return Ok(false);
         }
         if self.include.iter().any(|g| g.is_match(rel)) {
-            return true;
+            return Ok(true);
         }
-        self.is_config(path)
+        Ok(self.is_config(path)?
             || self.sourced.iter().any(|file| file == path)
             || self.trees.iter().any(|tree| path.starts_with(tree))
-            || self.tracked.iter().any(|dir| path.starts_with(dir))
+            || self.tracked.iter().any(|dir| path.starts_with(dir)))
     }
 }
 
@@ -304,11 +312,11 @@ mod tests {
             "project root not watched for the config file: {:?}",
             filter.watches()
         );
-        assert!(filter.is_relevant(Path::new("/proj/config.kdl")));
-        assert!(!filter.is_relevant(Path::new("/proj/README.md")));
-        assert!(!filter.is_relevant(Path::new("/proj/other.kdl")));
-        assert!(filter.is_config(Path::new("/proj/config.kdl")));
-        assert!(!filter.is_config(Path::new("/proj/other.kdl")));
+        assert!(filter.is_relevant(Path::new("/proj/config.kdl")).unwrap());
+        assert!(!filter.is_relevant(Path::new("/proj/README.md")).unwrap());
+        assert!(!filter.is_relevant(Path::new("/proj/other.kdl")).unwrap());
+        assert!(filter.is_config(Path::new("/proj/config.kdl")).unwrap());
+        assert!(!filter.is_config(Path::new("/proj/other.kdl")).unwrap());
     }
 
     #[test]
@@ -343,7 +351,7 @@ mod tests {
     #[test]
     fn a_declared_source_spells_the_same_before_and_after_it_appears() {
         let tmp = tempfile::tempdir().unwrap();
-        let base = crate::fs::canonical(tmp.path());
+        let base = crate::fs::canonical(tmp.path()).unwrap();
         crate::fs::create_dir_all(base.join("site")).unwrap();
 
         let mut config = Config::default();
@@ -353,13 +361,17 @@ mod tests {
 
         let expected = base.join("notes.md");
         assert!(
-            filter.is_relevant(&expected),
+            filter.is_relevant(&expected).unwrap(),
             "a source not yet written is judged against {expected:?}: {:?}",
             filter.sourced
         );
 
         crate::fs::write(&expected, "prose").unwrap();
-        assert!(filter.is_relevant(&crate::fs::canonical(&expected)));
+        assert!(
+            filter
+                .is_relevant(&crate::fs::canonical(&expected).unwrap())
+                .unwrap()
+        );
     }
 
     #[test]
@@ -373,20 +385,28 @@ mod tests {
             filter.watches()
         );
         assert!(
-            filter.is_relevant(
-                &Path::new("/proj")
-                    .join(&config.paths.assets)
-                    .join("style.css")
-            )
+            filter
+                .is_relevant(
+                    &Path::new("/proj")
+                        .join(&config.paths.assets)
+                        .join("style.css")
+                )
+                .unwrap()
         );
         assert!(
-            filter.is_relevant(
-                &Path::new("/proj")
-                    .join(&config.paths.r#static)
-                    .join("CNAME")
-            )
+            filter
+                .is_relevant(
+                    &Path::new("/proj")
+                        .join(&config.paths.r#static)
+                        .join("CNAME")
+                )
+                .unwrap()
         );
-        assert!(!filter.is_relevant(Path::new("/proj/elsewhere/style.css")));
+        assert!(
+            !filter
+                .is_relevant(Path::new("/proj/elsewhere/style.css"))
+                .unwrap()
+        );
     }
     #[test]
     fn anything_inside_a_source_tree_is_relevant_whatever_it_is_called() {
@@ -404,9 +424,17 @@ mod tests {
             templates.join("layout.typ"),
             templates.join("authors.yaml"),
         ] {
-            assert!(filter.is_relevant(&path), "{} was ignored", path.display());
+            assert!(
+                filter.is_relevant(&path).unwrap(),
+                "{} was ignored",
+                path.display()
+            );
         }
-        assert!(!filter.is_relevant(Path::new("/proj/elsewhere/stray.typ")));
+        assert!(
+            !filter
+                .is_relevant(Path::new("/proj/elsewhere/stray.typ"))
+                .unwrap()
+        );
     }
 
     #[test]
@@ -414,11 +442,11 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let config = Config::default();
         let root = Root::at(tmp.path());
-        assert_eq!(Filter::registered(&config, &root).len(), 0);
+        assert_eq!(Filter::registered(&config, &root).unwrap().len(), 0);
 
         crate::fs::create_dir_all(tmp.path().join(&config.paths.content)).expect("mkdir");
         assert_eq!(
-            Filter::registered(&config, &root),
+            Filter::registered(&config, &root).unwrap(),
             vec![config.paths.content.as_path()]
         );
     }
@@ -433,13 +461,25 @@ mod tests {
         let scratch = Path::new("/proj").join(Config::SCRATCH);
 
         assert!(
-            !filter.is_relevant(&scratch.join("generated/sections.typ")),
+            !filter
+                .is_relevant(&scratch.join("generated/sections.typ"))
+                .unwrap(),
             "a generated import rebuilt the site that generates it"
         );
-        assert!(!filter.is_relevant(&scratch.join("generated/baudelaire.d.ts")));
-        assert!(!filter.is_relevant(&config.cache.dir.join("manifest.json")));
         assert!(
-            filter.is_relevant(&Path::new("/proj").join(&config.paths.content).join("a.typ")),
+            !filter
+                .is_relevant(&scratch.join("generated/baudelaire.d.ts"))
+                .unwrap()
+        );
+        assert!(
+            !filter
+                .is_relevant(&config.cache.dir.join("manifest.json"))
+                .unwrap()
+        );
+        assert!(
+            filter
+                .is_relevant(&Path::new("/proj").join(&config.paths.content).join("a.typ"))
+                .unwrap(),
             "the edit that regenerates it has to rebuild on its own account"
         );
     }
@@ -452,17 +492,21 @@ mod tests {
         let dist = Path::new("/proj").join(&config.paths.dist);
 
         assert!(
-            !filter.is_relevant(&dist.join(".assets.staging/style.css")),
+            !filter
+                .is_relevant(&dist.join(".assets.staging/style.css"))
+                .unwrap(),
             "a staged asset rebuilt the site that staged it"
         );
-        assert!(!filter.is_relevant(&dist.join("index.html")));
-        assert!(!filter.is_relevant(&dist.join("assets/main.js")));
+        assert!(!filter.is_relevant(&dist.join("index.html")).unwrap());
+        assert!(!filter.is_relevant(&dist.join("assets/main.js")).unwrap());
         assert!(
-            filter.is_relevant(
-                &Path::new("/proj")
-                    .join(&config.paths.assets)
-                    .join("main.ts")
-            ),
+            filter
+                .is_relevant(
+                    &Path::new("/proj")
+                        .join(&config.paths.assets)
+                        .join("main.ts")
+                )
+                .unwrap(),
             "the edit that rebuilds the output has to be seen"
         );
     }
@@ -481,8 +525,20 @@ mod tests {
             "config parent not watched: {:?}",
             filter.watches()
         );
-        assert!(filter.is_config(Path::new("/etc/baudelaire/prod.kdl")));
-        assert!(filter.is_relevant(Path::new("/etc/baudelaire/prod.kdl")));
-        assert!(!filter.is_relevant(Path::new("/etc/baudelaire/other-site.kdl")));
+        assert!(
+            filter
+                .is_config(Path::new("/etc/baudelaire/prod.kdl"))
+                .unwrap()
+        );
+        assert!(
+            filter
+                .is_relevant(Path::new("/etc/baudelaire/prod.kdl"))
+                .unwrap()
+        );
+        assert!(
+            !filter
+                .is_relevant(Path::new("/etc/baudelaire/other-site.kdl"))
+                .unwrap()
+        );
     }
 }

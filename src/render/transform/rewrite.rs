@@ -48,7 +48,13 @@ impl Transform for Links {
                     found.deep.push(target);
                     return None;
                 }
-                let resolution = links.classify(value, &page.source, lang);
+                let resolution = match links.classify(value, &page.source, lang) {
+                    Ok(resolution) => resolution,
+                    Err(error) => {
+                        found.invalid.push(error.into());
+                        return None;
+                    }
+                };
                 found.links.extend(resolution.probed);
                 match resolution.link {
                     Link::Resolved(target) => {

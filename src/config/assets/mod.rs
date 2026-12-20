@@ -68,13 +68,16 @@ impl crate::config::Config {
     /// The `tsconfig.json` a bundler that searched would have applied and this
     /// one will not, when bundling with none named: beside the assets, or at
     /// the project root.
-    pub fn unpinned(&self) -> Option<PathBuf> {
+    pub fn unpinned(&self) -> Result<Option<PathBuf>, crate::error::FsError> {
         const FILE: &str = "tsconfig.json";
         if !self.assets.bundling() || self.assets.tsconfig.is_some() {
-            return None;
+            return Ok(None);
         }
-        [self.paths.assets.join(FILE), self.root.join(FILE)]
-            .into_iter()
-            .find(|path| crate::fs::is_file(path))
+        for path in [self.paths.assets.join(FILE), self.root.join(FILE)] {
+            if crate::fs::is_file(&path)? {
+                return Ok(Some(path));
+            }
+        }
+        Ok(None)
     }
 }

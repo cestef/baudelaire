@@ -97,20 +97,20 @@ impl Fonts {
     /// listed directory counts by path alone: walking a machine's font
     /// collection every build costs more than the miss it would catch, and a
     /// Nix store path changes with its contents anyway.
-    pub(super) fn digest(&self) -> Option<Hash> {
+    pub(super) fn digest(&self) -> crate::error::Result<Option<Hash>> {
         if self.dirs.is_empty() && self.named.is_empty() {
-            return None;
+            return Ok(None);
         }
         let mut faces = Faces::new();
         for dir in &self.dirs {
-            self.walk(dir, &mut faces);
+            self.walk(dir, &mut faces)?;
         }
-        Some(Hash::of(&(faces, &self.named)))
+        Ok(Some(Hash::of(&(faces, &self.named))))
     }
 
     /// Every font file under `dir`, recursively, keyed relative to the project
-    /// root and carrying the hash of its contents; a tree that cannot be read
-    /// contributes nothing rather than failing.
+    /// root and carrying the hash of its contents (`None` for one removed while
+    /// the walk ran).
     ///
     /// Walked through [`crate::fs::Walk`], which enters a directory once by
     /// canonical path: a site's font directory linking to an ancestor would
@@ -118,23 +118,21 @@ impl Fonts {
     ///
     /// Only the extensions the scanner itself loads, so an editor's swap file
     /// or a `.DS_Store` beside a face does not invalidate the site.
-    fn walk(&self, dir: &Path, into: &mut Faces) {
+    fn walk(&self, dir: &Path, into: &mut Faces) -> crate::error::Result<()> {
         const FACES: [&str; 4] = ["ttf", "ttc", "otf", "otc"];
 
-        let Ok(files) = crate::fs::Walk::new(dir).files() else {
-            return;
-        };
-        for path in files {
+        for path in crate::fs::Walk::new(dir).files()? {
             if !FACES
                 .iter()
                 .any(|ext| crate::config::Config::has_ext(&path, ext))
             {
                 continue;
             }
-            let digest = Hash::of_file(&path);
+            let digest = Hash::of_file(&path)?;
             let key = path.strip_prefix(&self.root).unwrap_or(&path).to_path_buf();
             into.insert(key, digest);
         }
+        Ok(())
     }
 
     pub(super) fn book(&self) -> &LazyHash<FontBook> {
@@ -164,7 +162,7 @@ mod tests {
     #[test]
     fn a_site_shipping_no_faces_has_no_digest() {
         let root = tempfile::tempdir().expect("tempdir");
-        assert!(fonts(root.path(), &[]).digest().is_none());
+        assert!(fonts(root.path(), &[]).digest().unwrap().is_none());
     }
 
     #[test]
@@ -174,15 +172,15 @@ mod tests {
         crate::fs::create_dir_all(dir.join("italic")).expect("mkdir");
         crate::fs::write(dir.join("regular.ttf"), b"one").expect("write");
 
-        let before = fonts(root.path(), &["faces"]).digest();
+        let before = fonts(root.path(), &["faces"]).digest().unwrap();
         assert!(before.is_some());
 
         crate::fs::write(dir.join("regular.ttf"), b"two").expect("write");
-        let after = fonts(root.path(), &["faces"]).digest();
+        let after = fonts(root.path(), &["faces"]).digest().unwrap();
         assert_ne!(before, after, "a face's contents are the fingerprint");
 
         crate::fs::write(dir.join("italic/slanted.ttf"), b"three").expect("write");
-        assert_ne!(after, fonts(root.path(), &["faces"]).digest());
+        assert_ne!(after, fonts(root.path(), &["faces"]).digest().unwrap());
     }
 
     /// The digest is folded into the site fingerprint, which `Config`'s own
@@ -199,8 +197,8 @@ mod tests {
         write(here.path());
         write(moved.path());
         assert_eq!(
-            fonts(here.path(), &["faces"]).digest(),
-            fonts(moved.path(), &["faces"]).digest()
+            fonts(here.path(), &["faces"]).digest().unwrap(),
+            fonts(moved.path(), &["faces"]).digest().unwrap()
         );
     }
 
@@ -212,11 +210,11 @@ mod tests {
         let dir = root.path().join("faces");
         crate::fs::create_dir_all(&dir).expect("mkdir");
         crate::fs::write(dir.join("regular.ttf"), b"one").expect("write");
-        let before = fonts(root.path(), &["faces"]).digest();
+        let before = fonts(root.path(), &["faces"]).digest().unwrap();
 
         crate::fs::write(dir.join(".DS_Store"), b"junk").expect("write");
         crate::fs::write(dir.join("notes.txt"), b"junk").expect("write");
-        assert_eq!(before, fonts(root.path(), &["faces"]).digest());
+        assert_eq!(before, fonts(root.path(), &["faces"]).digest().unwrap());
     }
 
     #[test]
@@ -225,7 +223,7 @@ mod tests {
         crate::fs::create_dir_all(root.path().join("faces")).expect("mkdir");
         crate::fs::write(root.path().join("faces/a.ttf"), b"bytes").expect("write");
 
-        let once = fonts(root.path(), &["faces"]).digest();
-        assert_eq!(once, fonts(root.path(), &["faces"]).digest());
+        let once = fonts(root.path(), &["faces"]).digest().unwrap();
+        assert_eq!(once, fonts(root.path(), &["faces"]).digest().unwrap());
     }
 }

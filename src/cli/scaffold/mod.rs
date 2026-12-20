@@ -48,7 +48,7 @@ impl<'a> Scaffold<'a> {
     fn apply(self, ui: &Ui) -> Result<()> {
         for (rel, contents) in &self.files {
             let full = self.root.join(rel);
-            if crate::fs::exists(&full) {
+            if crate::fs::exists(&full)? {
                 ui.warn(ScaffoldExists { path: rel.clone() });
                 continue;
             }

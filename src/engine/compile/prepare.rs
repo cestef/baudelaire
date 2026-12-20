@@ -66,18 +66,18 @@ impl<'a> Prepare<'a> {
         entities: &'a Registries,
         relations: &'a Relations,
         history: &'a History,
-    ) -> Self {
+    ) -> Result<Self> {
         let base = Self {
             config,
             entities,
             history,
-            members: Self::members(config, entities, pages),
+            members: Self::members(config, entities, pages)?,
             project,
             theme,
             pages,
             relations,
             trees: BTreeMap::new(),
-            templates: config.paths.under(project.root()).templates,
+            templates: config.paths.under(project.root())?.templates,
             backlinks: Backlinks::Off,
         };
         let trees = config
@@ -85,7 +85,7 @@ impl<'a> Prepare<'a> {
             .iter()
             .map(|lang| ((*lang).to_owned(), base.sections(lang)))
             .collect();
-        Self { trees, ..base }
+        Ok(Self { trees, ..base })
     }
 
     /// Compile the next pages against `backlinks`: what the last build recorded
@@ -117,23 +117,20 @@ impl<'a> Prepare<'a> {
     /// Which pages each described term holds, keyed by the profile page that
     /// describes it.
     ///
-    /// A term whose slug is empty or collides is an error the plan already
-    /// raised, so a group that will not resolve contributes nothing rather than
-    /// failing a second time.
     fn members(
         config: &'a Config,
         entities: &'a Registries,
         pages: &'a [Page],
-    ) -> BTreeMap<PathBuf, Vec<Value>> {
+    ) -> Result<BTreeMap<PathBuf, Vec<Value>>> {
         let mut members: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
         for group in crate::content::Taxonomy::groups(config, entities, pages) {
             let strings = Strings::new(config, group.lang());
-            for term in group.resolve().unwrap_or_default() {
+            for term in group.resolve()? {
                 let Some(profile) = term.described else {
                     continue;
                 };
                 members
-                    .entry(crate::fs::resolved(&profile.source))
+                    .entry(crate::fs::resolved(&profile.source)?)
                     .or_default()
                     .extend(
                         term.members.iter().map(|member| {
@@ -142,7 +139,7 @@ impl<'a> Prepare<'a> {
                     );
             }
         }
-        members
+        Ok(members)
     }
 
     /// The files templates import, ready to write: the section tree and the
@@ -186,7 +183,7 @@ impl<'a> Prepare<'a> {
             Data::Generated { .. } => FileId::new(rooted.clone()),
             _ => Wrapper::id(&rooted),
         };
-        let dir = self.dir(template);
+        let dir = self.dir(template)?;
         let bare = self.bound(page, &rooted, &dir, template, &Backlinks::Off)?;
         let fingerprint = Hash::of_bytes(bare.as_bytes());
         let text = if self.backlinks.of(page).is_empty() {
@@ -279,7 +276,7 @@ impl<'a> Prepare<'a> {
             credits: Value::from(&self.byline(page)),
             members: Value::array(
                 self.members
-                    .get(&crate::fs::resolved(&page.source))
+                    .get(&crate::fs::resolved(&page.source)?)
                     .cloned()
                     .unwrap_or_default(),
             ),
@@ -295,7 +292,7 @@ impl<'a> Prepare<'a> {
             collection: Value::str(page.section()),
             assets: self.colocated(page)?,
             source: self.source(page),
-            git: self.history(page),
+            git: self.history(page)?,
             defaults: self.defaults(page),
         })
     }
@@ -319,12 +316,12 @@ impl<'a> Prepare<'a> {
     ///
     /// `None` with the feature off, for a generated listing, and for a page no
     /// commit has ever touched.
-    fn history(&self, page: &Page) -> Value {
+    fn history(&self, page: &Page) -> Result<Value> {
         if !page.authored() {
-            return Value::None;
+            return Ok(Value::None);
         }
-        let key = crate::graph::Portable(self.project.root()).key(&page.source);
-        self.history.of(&key).map_or(Value::None, Value::from)
+        let key = crate::graph::Portable(self.project.root()).key(&page.source)?;
+        Ok(self.history.of(&key).map_or(Value::None, Value::from))
     }
 
     /// The page's own file as the compiler spells it, for a template that has
@@ -362,8 +359,8 @@ impl<'a> Prepare<'a> {
         if !bundled || !page.authored() {
             return Ok(Value::dict::<&str>([]));
         }
-        let root = crate::fs::canonical(&self.config.root);
-        let content = crate::fs::canonical(&self.config.paths.content);
+        let root = crate::fs::canonical(&self.config.root)?;
+        let content = crate::fs::canonical(&self.config.paths.content)?;
         let sources = self.config.sources();
         let is_page = |path: &std::path::Path| {
             path.extension()
@@ -372,17 +369,17 @@ impl<'a> Prepare<'a> {
         };
         let mut entries: Vec<(String, Value)> = Vec::new();
         for path in crate::fs::read_dir(dir)? {
-            if !crate::fs::is_file(&path) || is_page(&path) {
+            if !crate::fs::is_file(&path)? || is_page(&path) {
                 continue;
             }
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let rel = crate::fs::canonical(&path);
+            let rel = crate::fs::canonical(&path)?;
             let rel = rel
                 .strip_prefix(&content)
                 .unwrap_or_else(|_| rel.strip_prefix(&root).unwrap_or(&rel));
-            let named = crate::graph::AssetName::new(rel, self.config.digest_of(&path)).path();
+            let named = crate::graph::AssetName::new(rel, self.config.digest_of(&path)?).path();
             entries.push((name.to_owned(), Value::str(self.config.asset_url(&named))));
         }
         entries.sort_by(|a, b| a.0.cmp(&b.0));
@@ -450,7 +447,7 @@ impl<'a> Prepare<'a> {
             .chain([self.config.paths.templates.display().to_string()])
             .collect();
         for (file, asked) in self.asked() {
-            if !self.supplied(&file) {
+            if !self.supplied(&file)? {
                 return Err(TemplateMissing::new(&file, &asked, &searched).into());
             }
         }
@@ -459,24 +456,25 @@ impl<'a> Prepare<'a> {
 
     /// Whether any layer carries `template`: the project's directory, else the
     /// theme's, in the order [`Self::dir`] resolves in.
-    fn supplied(&self, template: &str) -> bool {
-        crate::fs::is_file(self.config.paths.templates.join(template))
-            || self.theme.is_some_and(|theme| theme.has_template(template))
+    fn supplied(&self, template: &str) -> Result<bool> {
+        if crate::fs::is_file(self.config.paths.templates.join(template))? {
+            return Ok(true);
+        }
+        self.theme
+            .map_or(Ok(false), |theme| theme.has_template(template))
     }
 
     /// The import root a template is loaded from, layout or paged alike: the
     /// project's own directory as a root-absolute typst path, else the theme's
     /// package spec.
-    pub(in crate::engine) fn dir(&self, template: &str) -> String {
-        match self.theme {
-            Some(theme)
-                if !crate::fs::is_file(self.config.paths.templates.join(template))
-                    && theme.has_template(template) =>
-            {
-                theme.templates()
-            }
-            _ => format!("/{}", self.templates.display()),
+    pub(in crate::engine) fn dir(&self, template: &str) -> Result<String> {
+        if let Some(theme) = self.theme
+            && !crate::fs::is_file(self.config.paths.templates.join(template))?
+            && theme.has_template(template)?
+        {
+            return Ok(theme.templates());
         }
+        Ok(format!("/{}", self.templates.display()))
     }
 
     /// The prev/next sibling links as a typst dict value:

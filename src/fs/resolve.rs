@@ -1,3 +1,8 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "canonicalizing a path is the one `std::fs` call resolution makes"
+)]
+
 use std::path::{Path, PathBuf};
 
 use crate::error::Op;
@@ -27,11 +32,11 @@ pub fn canonicalize(path: impl AsRef<Path>) -> Result<PathBuf> {
     std::fs::canonicalize(path).map_err(|e| FsError::new(Op::Canonicalize, path, e))
 }
 
-/// Canonicalize best-effort: the canonical path when resolvable, else the
-/// lexical path unchanged.
-pub fn canonical(path: impl AsRef<Path>) -> PathBuf {
+/// The canonical path, or the lexical path unchanged when nothing is there
+/// yet ([`FsError::absent`]); a path that cannot be resolved is an error.
+pub fn canonical(path: impl AsRef<Path>) -> Result<PathBuf> {
     let path = path.as_ref();
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    Ok(crate::fs::present(canonicalize(path))?.unwrap_or_else(|| path.to_path_buf()))
 }
 
 /// `path` without the `\\?\` prefix Windows canonicalization adds.
@@ -63,15 +68,15 @@ fn unprefixed(text: &str) -> Option<String> {
 ///
 /// Unlike [`canonical`], this answers the same before and after the file
 /// appears, so anything keyed on the path still matches itself.
-pub fn resolved(path: impl AsRef<Path>) -> PathBuf {
+pub fn resolved(path: impl AsRef<Path>) -> Result<PathBuf> {
     let path = path.as_ref();
-    if let Ok(canonical) = std::fs::canonicalize(path) {
-        return canonical;
+    if let Some(canonical) = crate::fs::present(canonicalize(path))? {
+        return Ok(canonical);
     }
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => resolved(parent).join(name),
+    Ok(match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => resolved(parent)?.join(name),
         _ => path.to_path_buf(),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -108,18 +113,18 @@ mod tests {
     #[cfg(unix)]
     fn resolved_answers_the_same_before_and_after_a_file_appears() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = super::canonical(tmp.path());
+        let root = super::canonical(tmp.path()).unwrap();
         crate::fs::create_dir_all(root.join("real")).unwrap();
-        std::os::unix::fs::symlink(root.join("real"), root.join("linked")).unwrap();
+        crate::fs::symlink(root.join("real"), root.join("linked")).unwrap();
         let path = root.join("linked/a.typ");
 
-        let before = super::resolved(&path);
+        let before = super::resolved(&path).unwrap();
         crate::fs::write(root.join("real/a.typ"), "").unwrap();
 
         assert_eq!(before, root.join("real/a.typ"));
-        assert_eq!(before, super::resolved(&path));
+        assert_eq!(before, super::resolved(&path).unwrap());
         assert_eq!(
-            super::resolved("no/such/dir/a.typ"),
+            super::resolved("no/such/dir/a.typ").unwrap(),
             Path::new("no/such/dir/a.typ")
         );
     }

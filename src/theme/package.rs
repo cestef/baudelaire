@@ -20,12 +20,13 @@ impl Source for Store {
 
     /// A package specifier, `@namespace/name:version`, parsed rather than
     /// pattern-matched so what this claims is what the compiler would resolve.
-    fn parse(&self, spec: &str) -> Option<Origin> {
-        spec.parse::<PackageSpec>()
+    fn parse(&self, spec: &str) -> Result<Option<Origin>> {
+        Ok(spec
+            .parse::<PackageSpec>()
             .ok()
             .map(|spec| Origin::Package {
                 spec: spec.to_string(),
-            })
+            }))
     }
 
     fn owns(&self, origin: &Origin) -> bool {
@@ -53,13 +54,16 @@ mod tests {
     #[test]
     fn a_package_is_claimed_by_its_specifier() {
         assert_eq!(
-            Store.parse("@preview/plume:1.0.0"),
+            Store.parse("@preview/plume:1.0.0").unwrap(),
             Some(Origin::Package {
                 spec: "@preview/plume:1.0.0".to_owned()
             })
         );
-        assert!(Store.parse("@preview/plume").is_none(), "no version");
-        assert!(Store.parse("plume").is_none());
-        assert!(Store.parse("./plume").is_none());
+        assert!(
+            Store.parse("@preview/plume").unwrap().is_none(),
+            "no version"
+        );
+        assert!(Store.parse("plume").unwrap().is_none());
+        assert!(Store.parse("./plume").unwrap().is_none());
     }
 }

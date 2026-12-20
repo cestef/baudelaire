@@ -42,15 +42,15 @@ impl Open {
     }
 
     /// Run the editor at `at`, once the file it names is confirmed to be one of
-    /// the project's own.
-    pub(super) fn at(&self, at: &At<'_>) -> Result<(), Unopenable> {
+    /// the project's own, handing back the child for the caller to reap.
+    pub(super) fn at(&self, at: &At<'_>) -> Result<std::process::Child, Unopenable> {
         let path = self
             .resolve(at.file)
             .map_err(Unopenable::Lookup)?
             .ok_or_else(|| Unopenable::Outside(at.file.to_owned()))?;
         let mut words = self.substituted(&path.display().to_string(), at);
         let program = words.remove(0);
-        let mut child = Command::new(&program)
+        Command::new(&program)
             .args(words)
             .current_dir(&self.home)
             .stdin(Stdio::null())
@@ -60,13 +60,7 @@ impl Open {
             .map_err(|source| Unopenable::Spawn {
                 program: program.clone(),
                 source,
-            })?;
-        std::thread::spawn(move || {
-            if let Err(error) = child.wait() {
-                tracing::debug!("the editor could not be waited for: {error}");
-            }
-        });
-        Ok(())
+            })
     }
 
     /// The project file `file` names, spelled under [`Open::home`], or `None`
@@ -81,7 +75,7 @@ impl Open {
         let Ok(inside) = real.strip_prefix(&self.root) else {
             return Ok(None);
         };
-        Ok(crate::fs::is_file(&real).then(|| self.home.join(inside)))
+        Ok(crate::fs::is_file(&real)?.then(|| self.home.join(inside)))
     }
 
     /// The command with `{file}`, `{line}` and `{column}` filled in, per word,
@@ -176,7 +170,7 @@ mod tests {
 
     fn open(root: &std::path::Path, home: &std::path::Path) -> Open {
         Open {
-            root: crate::fs::canonical(root),
+            root: crate::fs::canonical(root).unwrap(),
             home: home.to_path_buf(),
             command: vec!["true".into()],
         }
@@ -189,7 +183,7 @@ mod tests {
         crate::fs::create_dir_all(real.join("content")).unwrap();
         crate::fs::write(real.join("content/a.typ"), "x").unwrap();
         let link = tmp.path().join("link");
-        std::os::unix::fs::symlink(&real, &link).unwrap();
+        crate::fs::symlink(&real, &link).unwrap();
 
         let found = open(&link, &link).resolve("content/a.typ").unwrap();
 
@@ -203,7 +197,7 @@ mod tests {
         crate::fs::create_dir_all(&root).unwrap();
         crate::fs::create_dir_all(&outside).unwrap();
         crate::fs::write(outside.join("secret.typ"), "x").unwrap();
-        std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
+        crate::fs::symlink(&outside, root.join("escape")).unwrap();
 
         assert_eq!(
             open(&root, &root).resolve("escape/secret.typ").unwrap(),

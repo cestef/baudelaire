@@ -24,14 +24,14 @@ fn link_classify(c: &mut Criterion) {
         .into_iter()
         .flat_map(|col| col.pages)
         .collect();
-    let map = LinkMap::new(&pages, dir.path(), cfg.sources());
+    let map = LinkMap::new(&pages, dir.path(), cfg.sources()).unwrap();
     let from = pages[0].source.clone();
     // Many links, deliberately hitting the same targets repeatedly (nav/cross-refs).
     let links: Vec<String> = (0..200).map(|k| format!("p{}.typ", k % 50)).collect();
     c.bench_function("link_classify_200", |b| {
         b.iter(|| {
             for link in &links {
-                black_box(map.classify(black_box(link), &from, None));
+                black_box(map.classify(black_box(link), &from, None).unwrap());
             }
         });
     });
