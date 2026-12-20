@@ -216,7 +216,13 @@ lookups, russh's key load (site-owned), and every subprocess. Each is listed in
      `paths { include }`, as a typst `read()` does.
    - A project file refused to grass that exists is reported as outside the
      allow-list; a path outside the project and the theme is just not found (an
-     existence probe would be ambient).
+     existence probe would be ambient). The bundler differs: oxc_resolver stats a
+     specifier before the `load` hook runs, so an existing file outside the list
+     is reported as refused, with its path, and a missing one fails resolution.
+     That tells a theme whether a path exists, never what it holds.
+   - `node_modules` is not admitted on its own: a script importing a package
+     needs `paths { include "node_modules/**" }`. Explicit over convenient, since
+     the list is the one place that says what a build reads.
    - A pinned tsconfig's `extends` is followed by oxc_resolver, ambient, as are its
      `node_modules` and `package.json` lookups. Not refused: rolldown does not expose
      the resolver's file system and `extends` is parsed inside it.
@@ -238,6 +244,21 @@ lookups, russh's key load (site-owned), and every subprocess. Each is listed in
      reader opening the path cannot follow a link out of the theme. The later
      by-path reads of that symlink-free path leave only a concurrent swap, which
      needs a process racing the build; a theme is files.
+
+   Review fixes after M3:
+   - `Confine::canonicalize` returns the real path, so a linked stylesheet
+     resolves its imports beside its target and two spellings are one module.
+   - `Allowed::admits` tells a refusal from a failure to look for links; `Confine`
+     propagates the failure where its caller can return one (grass's `is_file`
+     and `is_dir` answer yes or no, so there it is `false`).
+   - Link discovery (`Walk::links`) never enters a link, so a link to `/` in a
+     source tree costs one entry. A link inside a linked directory is not
+     followed further; the directory's own target is admitted.
+   - An image's size is read from its header through a buffered reader, not the
+     whole file.
+   - The bundler clears a stale refusal before each run, and takes only the entry
+     chunk's own `sourcemap_filename` as its map.
+   - An unpinned `tsconfig.json` where the search used to find it warns.
 4. **No new ambient fs.** The remaining direct `std::fs` calls ported;
    `clippy::disallowed_methods` on `std::fs::*` outside `fs/`, with a
    negative-control test that the lint fires.

@@ -192,7 +192,19 @@ cannot widen the list: `paths` is a section only `config.kdl` may set.
 
 A stylesheet `@use` and a script `import` are held to the same list: they read
 the asset directories and the theme's assets, and a file elsewhere in the project
-needs a glob in `paths { include }`.
+needs a glob in `paths { include }`. That includes packages a script imports
+from `node_modules`:
+
+```kdl
+paths {
+  include "node_modules/**"
+}
+```
+
+The bundler applies only the `tsconfig.json` that `assets { tsconfig }` names.
+It no longer searches for one, since a search walks up past the project; a build
+with one where the search used to find it warns with
+`baudelaire::assets::unpinned_tsconfig`.
 
 The dev server watches the same globs, so a listed file reloads the page that
 reads it, and a file you forgot to list fails the build instead of silently not
