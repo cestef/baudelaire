@@ -21,7 +21,7 @@ impl File {
 
     /// Writes under `base`, creating the directories above it.
     fn write(&self, base: &Path) -> Result<()> {
-        crate::fs::write_all(base.join(&self.path), &self.text)
+        Ok(crate::fs::write_all(base.join(&self.path), &self.text)?)
     }
 }
 

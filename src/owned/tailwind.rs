@@ -59,7 +59,7 @@ impl TailwindSheet {
     /// The files one `scan` entry names: itself, if it is a file, and otherwise
     /// everything under it.
     fn read(path: &Path, config: &Config) -> Vec<String> {
-        if path.is_file() {
+        if crate::fs::is_file(path) {
             return fs::read_to_string(path).ok().into_iter().collect();
         }
         let Ok(root) = fs::Root::open(path) else {

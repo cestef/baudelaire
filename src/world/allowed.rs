@@ -121,7 +121,7 @@ impl Allowed {
     /// that stay in the project.
     fn links(&self) -> Result<Vec<PathBuf>> {
         let mut found = Vec::new();
-        for tree in self.trees.iter().filter(|tree| tree.is_dir()) {
+        for tree in self.trees.iter().filter(|tree| crate::fs::is_dir(tree)) {
             let links = Walk::new(tree)
                 .skipping(|dir| {
                     self.theme

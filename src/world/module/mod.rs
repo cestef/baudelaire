@@ -218,12 +218,12 @@ impl Modules {
                 if !self.tables.written.load(Ordering::Relaxed) {
                     self.tables.read_early.store(true, Ordering::Relaxed);
                 }
-                match std::fs::read(path) {
+                match crate::fs::read(path) {
                     Ok(bytes) => Ok(Bytes::new(bytes)),
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                         Ok(Bytes::from_string(Table::empty(name).source()))
                     }
-                    Err(e) => Err(FileError::from_io(e, path)),
+                    Err(e) => Err(FileError::from_io(e.into_source(), path)),
                 }
             }
         }
@@ -469,9 +469,9 @@ impl FileLoader for Files {
             return Self::read(root, &vpath);
         }
         if let Some(path) = self.sources.file(id) {
-            return std::fs::read(path)
+            return crate::fs::read(path)
                 .map(Bytes::new)
-                .map_err(|why| FileError::from_io(why, path));
+                .map_err(|why| FileError::from_io(why.into_source(), path));
         }
         match id.root() {
             VirtualRoot::Package(_) => {
@@ -521,9 +521,9 @@ mod tests {
     fn a_package_link_leading_out_of_it_is_refused() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let package = tmp.path().join("package");
-        std::fs::create_dir_all(&package).expect("mkdir");
-        std::fs::write(tmp.path().join("secret.txt"), "not yours").expect("write");
-        std::fs::write(package.join("lib.typ"), "ok").expect("write");
+        crate::fs::create_dir_all(&package).expect("mkdir");
+        crate::fs::write(tmp.path().join("secret.txt"), "not yours").expect("write");
+        crate::fs::write(package.join("lib.typ"), "ok").expect("write");
         std::os::unix::fs::symlink(tmp.path().join("secret.txt"), package.join("leak.txt"))
             .expect("symlink");
         std::os::unix::fs::symlink("lib.typ", package.join("alias.typ")).expect("symlink");

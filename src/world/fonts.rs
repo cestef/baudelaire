@@ -171,17 +171,17 @@ mod tests {
     fn replacing_a_face_changes_the_digest() {
         let root = tempfile::tempdir().expect("tempdir");
         let dir = root.path().join("faces");
-        std::fs::create_dir_all(dir.join("italic")).expect("mkdir");
-        std::fs::write(dir.join("regular.ttf"), b"one").expect("write");
+        crate::fs::create_dir_all(dir.join("italic")).expect("mkdir");
+        crate::fs::write(dir.join("regular.ttf"), b"one").expect("write");
 
         let before = fonts(root.path(), &["faces"]).digest();
         assert!(before.is_some());
 
-        std::fs::write(dir.join("regular.ttf"), b"two").expect("write");
+        crate::fs::write(dir.join("regular.ttf"), b"two").expect("write");
         let after = fonts(root.path(), &["faces"]).digest();
         assert_ne!(before, after, "a face's contents are the fingerprint");
 
-        std::fs::write(dir.join("italic/slanted.ttf"), b"three").expect("write");
+        crate::fs::write(dir.join("italic/slanted.ttf"), b"three").expect("write");
         assert_ne!(after, fonts(root.path(), &["faces"]).digest());
     }
 
@@ -191,8 +191,8 @@ mod tests {
     fn the_digest_does_not_depend_on_where_the_site_sits() {
         let write = |root: &std::path::Path| {
             let dir = root.join("faces");
-            std::fs::create_dir_all(&dir).expect("mkdir");
-            std::fs::write(dir.join("regular.ttf"), b"one").expect("write");
+            crate::fs::create_dir_all(&dir).expect("mkdir");
+            crate::fs::write(dir.join("regular.ttf"), b"one").expect("write");
         };
         let here = tempfile::tempdir().expect("tempdir");
         let moved = tempfile::tempdir().expect("tempdir");
@@ -210,20 +210,20 @@ mod tests {
     fn a_file_that_is_not_a_face_is_not_fingerprinted() {
         let root = tempfile::tempdir().expect("tempdir");
         let dir = root.path().join("faces");
-        std::fs::create_dir_all(&dir).expect("mkdir");
-        std::fs::write(dir.join("regular.ttf"), b"one").expect("write");
+        crate::fs::create_dir_all(&dir).expect("mkdir");
+        crate::fs::write(dir.join("regular.ttf"), b"one").expect("write");
         let before = fonts(root.path(), &["faces"]).digest();
 
-        std::fs::write(dir.join(".DS_Store"), b"junk").expect("write");
-        std::fs::write(dir.join("notes.txt"), b"junk").expect("write");
+        crate::fs::write(dir.join(".DS_Store"), b"junk").expect("write");
+        crate::fs::write(dir.join("notes.txt"), b"junk").expect("write");
         assert_eq!(before, fonts(root.path(), &["faces"]).digest());
     }
 
     #[test]
     fn an_unchanged_directory_digests_the_same() {
         let root = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(root.path().join("faces")).expect("mkdir");
-        std::fs::write(root.path().join("faces/a.ttf"), b"bytes").expect("write");
+        crate::fs::create_dir_all(root.path().join("faces")).expect("mkdir");
+        crate::fs::write(root.path().join("faces/a.ttf"), b"bytes").expect("write");
 
         let once = fonts(root.path(), &["faces"]).digest();
         assert_eq!(once, fonts(root.path(), &["faces"]).digest());

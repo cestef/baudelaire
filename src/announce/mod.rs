@@ -133,7 +133,7 @@ impl SkipCache {
         let bytes = serde_json::to_vec(self).map_err(|e| {
             crate::error::SerializeError::new(crate::error::Artifact::AnnounceCache, e)
         })?;
-        crate::fs::write_all(Self::path(backend), bytes)
+        Ok(crate::fs::write_all(Self::path(backend), bytes)?)
     }
 
     fn path(backend: &str) -> PathBuf {

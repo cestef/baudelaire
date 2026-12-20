@@ -77,8 +77,8 @@ mod tests {
     #[test]
     fn an_entry_is_found_beside_its_page() {
         let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(tmp.path().join("post.typ"), "").unwrap();
-        std::fs::write(tmp.path().join("data.csv"), "").unwrap();
+        crate::fs::write(tmp.path().join("post.typ"), "").unwrap();
+        crate::fs::write(tmp.path().join("data.csv"), "").unwrap();
 
         let found = Verbatim::locate(&tmp.path().join("post.typ"), "data.csv");
 
@@ -91,9 +91,9 @@ mod tests {
     fn a_link_out_of_the_page_directory_is_not_an_entry() {
         let tmp = tempfile::tempdir().unwrap();
         let page = tmp.path().join("site/post.typ");
-        std::fs::create_dir_all(tmp.path().join("site")).unwrap();
-        std::fs::write(&page, "").unwrap();
-        std::fs::write(tmp.path().join("secret"), "").unwrap();
+        crate::fs::create_dir_all(tmp.path().join("site")).unwrap();
+        crate::fs::write(&page, "").unwrap();
+        crate::fs::write(tmp.path().join("secret"), "").unwrap();
         std::os::unix::fs::symlink(tmp.path().join("secret"), tmp.path().join("site/leak"))
             .unwrap();
         std::os::unix::fs::symlink(tmp.path(), tmp.path().join("site/up")).unwrap();

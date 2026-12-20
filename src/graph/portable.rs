@@ -57,23 +57,23 @@ mod tests {
         let root = crate::fs::canonical(tmp.path());
         let keys = Portable(&root);
 
-        std::fs::write(root.join("layout.typ"), "").unwrap();
+        crate::fs::write(root.join("layout.typ"), "").unwrap();
         let inside = keys.key(&root.join("layout.typ"));
         assert_eq!(inside, Path::new("layout.typ"));
         assert_eq!(keys.resolve(&inside), root.join("layout.typ"));
 
         let external = crate::fs::canonical(outside.path()).join("theme.typ");
-        std::fs::write(&external, "").unwrap();
+        crate::fs::write(&external, "").unwrap();
         let key = keys.key(&external);
         assert_eq!(key, external);
         assert_eq!(keys.resolve(&key), external);
 
-        std::fs::create_dir_all(root.join("vault/posts")).unwrap();
-        std::fs::create_dir_all(root.join("content")).unwrap();
+        crate::fs::create_dir_all(root.join("vault/posts")).unwrap();
+        crate::fs::create_dir_all(root.join("content")).unwrap();
         std::os::unix::fs::symlink(root.join("vault/posts"), root.join("content/posts")).unwrap();
         let missing = root.join("content/posts/b.typ");
         let before = keys.key(&missing);
-        std::fs::write(root.join("vault/posts/b.typ"), "").unwrap();
+        crate::fs::write(root.join("vault/posts/b.typ"), "").unwrap();
         assert_eq!(
             before,
             keys.key(&missing),

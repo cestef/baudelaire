@@ -169,7 +169,7 @@ impl Filter {
     /// Whether a directory can be watched at all: notify refuses one that is
     /// not there.
     fn watchable(dir: &Path) -> bool {
-        dir.exists()
+        crate::fs::exists(dir)
     }
 
     /// The source trees actually registered, in the relative spelling the
@@ -358,7 +358,7 @@ mod tests {
             filter.sourced
         );
 
-        std::fs::write(&expected, "prose").unwrap();
+        crate::fs::write(&expected, "prose").unwrap();
         assert!(filter.is_relevant(&crate::fs::canonical(&expected)));
     }
 
@@ -416,7 +416,7 @@ mod tests {
         let root = Root::at(tmp.path());
         assert_eq!(Filter::registered(&config, &root).len(), 0);
 
-        std::fs::create_dir_all(tmp.path().join(&config.paths.content)).expect("mkdir");
+        crate::fs::create_dir_all(tmp.path().join(&config.paths.content)).expect("mkdir");
         assert_eq!(
             Filter::registered(&config, &root),
             vec![config.paths.content.as_path()]

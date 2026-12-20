@@ -95,7 +95,7 @@ impl<'a> DiscoveryCache<'a> {
     pub fn load(config: &Config, project: &'a Project, tracked: &'a [(String, Value)]) -> Self {
         let salt = Self::salt(config, project.modules());
         let dir = config.cache.dir.clone();
-        let prev = std::fs::read(dir.join(MANIFEST))
+        let prev = crate::fs::read(dir.join(MANIFEST))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Manifest>(&bytes).ok())
             .filter(|m| m.salt.as_ref() == Some(&salt))

@@ -494,7 +494,7 @@ impl Engine {
     fn write(outputs: &[Output]) -> Result<()> {
         outputs
             .par_iter()
-            .try_for_each(|out| fs::write_all(&out.page.output, out.html))
+            .try_for_each(|out| Ok(fs::write_all(&out.page.output, out.html)?))
     }
 
     /// Write every artifact this build produced beside the pages: the sidecars
@@ -503,7 +503,7 @@ impl Engine {
     fn artifacts(artifacts: &[&Artifact]) -> Result<()> {
         artifacts
             .par_iter()
-            .try_for_each(|artifact| fs::write_all(&artifact.path, &artifact.bytes))
+            .try_for_each(|artifact| Ok(fs::write_all(&artifact.path, &artifact.bytes)?))
     }
 
     /// Export the bundled documents this site asks for: a collection, or the

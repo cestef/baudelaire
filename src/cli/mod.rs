@@ -379,11 +379,11 @@ impl Cli {
     /// [`ConfigError::not_found`]; every other failure keeps its [`FsError`].
     fn read(&self) -> Result<String> {
         let path = &self.global.config;
-        crate::fs::read_to_string(path).map_err(|e| match e {
-            BaudelaireErrorKind::Fs(fs) if fs.kind() == std::io::ErrorKind::NotFound => {
+        crate::fs::read_to_string(path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
                 ConfigError::not_found(&path.display().to_string()).into()
             }
-            other => other,
+            _ => BaudelaireErrorKind::from(e),
         })
     }
 

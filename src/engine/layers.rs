@@ -133,8 +133,8 @@ mod tests {
     fn tree(dir: &Path, files: &[&str]) {
         for rel in files {
             let path = dir.join(rel);
-            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-            std::fs::write(&path, rel).expect("write");
+            crate::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            crate::fs::write(&path, rel).expect("write");
         }
     }
 
@@ -171,12 +171,12 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let project = tmp.path().join("project");
         tree(&project, &["a.png"]);
-        std::fs::write(tmp.path().join("secret"), "SECRET").expect("write");
+        crate::fs::write(tmp.path().join("secret"), "SECRET").expect("write");
         let files = Layers::new(None, &project)
             .expect("layers")
             .files()
             .expect("files");
-        std::fs::remove_file(project.join("a.png")).expect("remove");
+        crate::fs::remove_file(project.join("a.png")).expect("remove");
         std::os::unix::fs::symlink(tmp.path().join("secret"), project.join("a.png")).expect("link");
 
         let read = files[0].root.read(&files[0].rel);

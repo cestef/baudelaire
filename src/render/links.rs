@@ -729,9 +729,9 @@ mod tests {
     fn a_scan_finds_the_links_a_source_writes_out() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        std::fs::create_dir_all(root.join("content")).unwrap();
+        crate::fs::create_dir_all(root.join("content")).unwrap();
         for name in ["a.typ", "b.typ"] {
-            std::fs::write(root.join("content").join(name), "").unwrap();
+            crate::fs::write(root.join("content").join(name), "").unwrap();
         }
         let pages = [page("A", "/a/"), page("B", "/b/")];
         let map = LinkMap::new(&pages, root, vec!["typ", "md"]);

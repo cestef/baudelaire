@@ -69,7 +69,7 @@ impl Open {
     fn resolve(&self, file: &str) -> Option<PathBuf> {
         let real = crate::fs::canonicalize(self.root.join(file)).ok()?;
         let inside = real.strip_prefix(&self.root).ok()?;
-        real.is_file().then(|| self.home.join(inside))
+        crate::fs::is_file(&real).then(|| self.home.join(inside))
     }
 
     /// The command with `{file}`, `{line}` and `{column}` filled in, per word,
@@ -172,8 +172,8 @@ mod tests {
     fn a_file_is_spelled_under_the_root_as_the_author_wrote_it() {
         let tmp = tempfile::tempdir().unwrap();
         let real = tmp.path().join("real");
-        std::fs::create_dir_all(real.join("content")).unwrap();
-        std::fs::write(real.join("content/a.typ"), "x").unwrap();
+        crate::fs::create_dir_all(real.join("content")).unwrap();
+        crate::fs::write(real.join("content/a.typ"), "x").unwrap();
         let link = tmp.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
 
@@ -186,9 +186,9 @@ mod tests {
     fn a_symlink_leading_out_of_the_project_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
         let (root, outside) = (tmp.path().join("root"), tmp.path().join("outside"));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(outside.join("secret.typ"), "x").unwrap();
+        crate::fs::create_dir_all(&root).unwrap();
+        crate::fs::create_dir_all(&outside).unwrap();
+        crate::fs::write(outside.join("secret.typ"), "x").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
 
         assert_eq!(open(&root, &root).resolve("escape/secret.typ"), None);

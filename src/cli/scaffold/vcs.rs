@@ -83,7 +83,7 @@ impl<'a> Repo<'a> {
     /// scaffolded either way.
     pub(super) fn setup(&self, ui: &Ui) {
         let tool = self.vcs.tool();
-        if self.root.join(tool.marker).exists() {
+        if crate::fs::exists(self.root.join(tool.marker)) {
             return;
         }
         match Command::new(tool.command)

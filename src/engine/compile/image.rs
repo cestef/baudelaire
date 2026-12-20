@@ -98,7 +98,7 @@ impl<'a> Images<'a> {
             None => {}
         }
         let dst = self.dir.join(&image.name);
-        if dst.exists() {
+        if crate::fs::exists(&dst) {
             ui.warn(ImageCollision {
                 name: image.name.clone(),
                 kept: self.relative(&dst),
@@ -112,7 +112,7 @@ impl<'a> Images<'a> {
         self.wrote(&image.name, &data);
         for (width, bytes) in cut {
             let name = ImageRef::variant(&image.name, width);
-            if self.dir.join(&name).exists() {
+            if crate::fs::exists(self.dir.join(&name)) {
                 continue;
             }
             fs::write_all(self.dir.join(&name), &bytes)?;

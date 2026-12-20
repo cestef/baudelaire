@@ -242,10 +242,10 @@ impl<'a> Mirror<'a> {
     /// Remove one target's own path, whether that is a directory of packages or
     /// a single declaration file. `false` when there was nothing there.
     fn discard(path: &Path) -> Result<bool> {
-        if !path.exists() {
+        if !crate::fs::exists(path) {
             return Ok(false);
         }
-        if path.is_dir() {
+        if crate::fs::is_dir(path) {
             crate::fs::remove_dir_all(path)?;
         } else {
             crate::fs::remove_file(path)?;
@@ -276,7 +276,11 @@ mod tests {
             let file = root
                 .path()
                 .join(package.specifier().trim_start_matches('/'));
-            assert!(file.is_file(), "nothing at {}", package.specifier());
+            assert!(
+                crate::fs::is_file(&file),
+                "nothing at {}",
+                package.specifier()
+            );
         }
     }
 
@@ -289,7 +293,11 @@ mod tests {
 
         assert_eq!(written.families.len(), builtin().len());
         for family in &written.families {
-            assert!(family.path.exists(), "{} wrote nothing", family.label);
+            assert!(
+                crate::fs::exists(&family.path),
+                "{} wrote nothing",
+                family.label
+            );
             assert!(!family.modules.is_empty(), "{} named nothing", family.label);
         }
     }
@@ -299,14 +307,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let config = project(root.path());
         let neighbour = root.path().join(".baudelaire").join("cache");
-        std::fs::create_dir_all(&neighbour).unwrap();
+        crate::fs::create_dir_all(&neighbour).unwrap();
         Mirror::new(&config).install().expect("install");
 
         let removed = Mirror::new(&config).uninstall().expect("uninstall");
 
         assert!(removed.families.iter().all(|f| f.path.is_some()));
-        assert!(!root.path().join(Mirrored::directory()).exists());
-        assert!(neighbour.exists());
+        assert!(!crate::fs::exists(root.path().join(Mirrored::directory())));
+        assert!(crate::fs::exists(&neighbour));
         let again = Mirror::new(&config).uninstall().expect("uninstall");
         assert!(again.families.iter().all(|f| f.path.is_none()));
     }
@@ -327,7 +335,7 @@ mod tests {
             "an unbuilt project was not told its tables are empty"
         );
         let source =
-            std::fs::read_to_string(root.path().join(Mirrored::directory()).join("sections.typ"))
+            crate::fs::read_to_string(root.path().join(Mirrored::directory()).join("sections.typ"))
                 .unwrap();
         assert!(source.contains("#let sections(lang)"));
     }

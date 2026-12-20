@@ -111,7 +111,7 @@ impl<'a> Pass<'a> {
         self.sidecars
             .planned(self.config, page)
             .iter()
-            .all(|path| path.exists())
+            .all(crate::fs::exists)
     }
 }
 

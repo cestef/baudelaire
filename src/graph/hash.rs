@@ -46,7 +46,7 @@ impl Hash {
 
     /// Hash a file's bytes, or `None` if it can't be read.
     pub fn of_file(path: &Path) -> Option<Self> {
-        Some(Self::of_bytes(&std::fs::read(path).ok()?))
+        Some(Self::of_bytes(&crate::fs::read(path).ok()?))
     }
 
     /// Hash arbitrary bytes.

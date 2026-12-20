@@ -115,8 +115,8 @@ impl Prune {
 #[cfg(test)]
 mod tests {
     use super::Prune;
+    use crate::fs;
     use crate::fs::Root;
-    use std::fs;
     use std::path::PathBuf;
 
     /// Build a `dist` tree from relative paths and return its root, with the
@@ -146,9 +146,9 @@ mod tests {
         .run(&keep)
         .unwrap();
         assert_eq!(removed, 1);
-        assert!(root.join("a/index.html").exists());
-        assert!(!root.join("b/index.html").exists());
-        assert!(!root.join("b").exists());
+        assert!(crate::fs::exists(root.join("a/index.html")));
+        assert!(!crate::fs::exists(root.join("b/index.html")));
+        assert!(!crate::fs::exists(root.join("b")));
     }
 
     #[test]
@@ -165,7 +165,7 @@ mod tests {
         .run(&keep)
         .unwrap();
         assert_eq!(removed, 0);
-        assert!(root.join("assets/app.abc123.js").exists());
+        assert!(crate::fs::exists(root.join("assets/app.abc123.js")));
     }
 
     #[test]
@@ -188,7 +188,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(removed, 0);
-        assert!(outside.join("secret.txt").exists());
+        assert!(crate::fs::exists(outside.join("secret.txt")));
     }
 
     #[test]
@@ -206,9 +206,9 @@ mod tests {
         .unwrap();
 
         assert_eq!(removed, 1, "only the orphan outside the glob");
-        assert!(root.join("themes/spleen/index.html").exists());
-        assert!(root.join("themes").exists());
-        assert!(!root.join("stale.html").exists());
+        assert!(crate::fs::exists(root.join("themes/spleen/index.html")));
+        assert!(crate::fs::exists(root.join("themes")));
+        assert!(!crate::fs::exists(root.join("stale.html")));
     }
 
     #[test]
@@ -225,8 +225,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(removed, 1);
-        assert!(root.join("paper.pdf").exists());
-        assert!(!root.join("deep/other.pdf").exists());
+        assert!(crate::fs::exists(root.join("paper.pdf")));
+        assert!(!crate::fs::exists(root.join("deep/other.pdf")));
     }
 
     #[test]
@@ -254,8 +254,8 @@ mod tests {
         .run(&[])
         .unwrap();
         assert_eq!(removed, 2);
-        assert!(root.join("assets/a.js").exists());
-        assert!(!root.join("x.html").exists());
-        assert!(!root.join("d").exists());
+        assert!(crate::fs::exists(root.join("assets/a.js")));
+        assert!(!crate::fs::exists(root.join("x.html")));
+        assert!(!crate::fs::exists(root.join("d")));
     }
 }

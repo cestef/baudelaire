@@ -96,7 +96,7 @@ impl Mirrored {
     fn source(name: &'static str, entrypoint: &Entrypoint) -> (String, bool) {
         match entrypoint {
             Entrypoint::Memory(bytes) => (String::from_utf8_lossy(bytes).into_owned(), false),
-            Entrypoint::File(path) => std::fs::read_to_string(path).map_or_else(
+            Entrypoint::File(path) => crate::fs::read_to_string(path).map_or_else(
                 |_| (super::Table::empty(name).source(), true),
                 |source| (source, false),
             ),

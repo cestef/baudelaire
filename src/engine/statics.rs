@@ -71,9 +71,7 @@ impl Static {
                 .output
                 .strip_prefix(self.dist.path())
                 .unwrap_or(&entry.output);
-            if let Some(name) = entry
-                .source
-                .is_file()
+            if let Some(name) = crate::fs::is_file(&entry.source)
                 .then(|| entry.source.file_name())
                 .flatten()
             {
@@ -154,8 +152,8 @@ mod tests {
     use crate::fs::Root;
 
     fn roots(tmp: &tempfile::TempDir) -> (Root, Root) {
-        std::fs::create_dir_all(tmp.path().join("src")).unwrap();
-        std::fs::create_dir_all(tmp.path().join("out")).unwrap();
+        crate::fs::create_dir_all(tmp.path().join("src")).unwrap();
+        crate::fs::create_dir_all(tmp.path().join("out")).unwrap();
         (
             Root::open(tmp.path().join("src")).unwrap(),
             Root::open(tmp.path().join("out")).unwrap(),
@@ -232,7 +230,7 @@ mod tests {
     fn a_source_linking_out_of_its_root_is_not_copied() {
         let tmp = tempfile::tempdir().unwrap();
         let (src, dst) = roots(&tmp);
-        std::fs::write(tmp.path().join("secret"), "s3cret").unwrap();
+        crate::fs::write(tmp.path().join("secret"), "s3cret").unwrap();
         std::os::unix::fs::symlink(tmp.path().join("secret"), tmp.path().join("src/leak")).unwrap();
 
         let refused = src.copy("leak", &dst, "leak").unwrap_err();

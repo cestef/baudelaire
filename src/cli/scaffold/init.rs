@@ -224,7 +224,7 @@ impl<'a> Placement<'a> {
     /// package spec (`@local/name:1.0.0`) is resolved from a package directory
     /// rather than the project, so it is nothing this can check.
     fn of(spec: &'a str, target: &Path) -> Self {
-        if spec.starts_with('@') || target.join(spec).is_dir() {
+        if spec.starts_with('@') || crate::fs::is_dir(target.join(spec)) {
             return Self::Resolved;
         }
         #[cfg(feature = "themes")]

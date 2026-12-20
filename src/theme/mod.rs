@@ -205,7 +205,7 @@ mod tests {
 
     fn project() -> tempfile::TempDir {
         let tmp = tempfile::tempdir().expect("tempdir");
-        std::fs::create_dir_all(tmp.path().join("themes/plume/templates")).expect("mkdir");
+        crate::fs::create_dir_all(tmp.path().join("themes/plume/templates")).expect("mkdir");
         tmp
     }
 
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn template_lookup_sees_only_files_the_theme_has() {
         let tmp = project();
-        std::fs::write(tmp.path().join("themes/plume/templates/page.typ"), "").expect("write");
+        crate::fs::write(tmp.path().join("themes/plume/templates/page.typ"), "").expect("write");
         let theme = Theme::resolve("themes/plume", tmp.path(), None).expect("theme");
         assert!(theme.has_template("page.typ"));
         assert!(!theme.has_template("post.typ"));

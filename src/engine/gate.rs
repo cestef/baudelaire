@@ -495,16 +495,16 @@ mod tests {
     fn markdown_is_asked_for_by_a_page_on_disk_not_by_a_config_node() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let content = tmp.path().join("content");
-        std::fs::create_dir_all(content.join("posts")).expect("content tree");
+        crate::fs::create_dir_all(content.join("posts")).expect("content tree");
         let site = |text: &str| {
             let mut config = config(text);
             config.paths.content.clone_from(&content);
             config
         };
         assert!(!Gate::markdown(&site("")));
-        std::fs::write(content.join("posts/a.typ"), "= a\n").expect("typst page");
+        crate::fs::write(content.join("posts/a.typ"), "= a\n").expect("typst page");
         assert!(!Gate::markdown(&site("")));
-        std::fs::write(content.join("posts/b.md"), "# b\n").expect("markdown page");
+        crate::fs::write(content.join("posts/b.md"), "# b\n").expect("markdown page");
         assert!(Gate::markdown(&site("")));
         assert!(!Gate::markdown(&site("content { markdown #false }")));
     }

@@ -206,8 +206,8 @@ impl Svg {
         project: &Project,
     ) -> Result<PathBuf, SvgError> {
         let source = Self::locate(path, project)?;
-        let text =
-            crate::fs::read_to_string(&source).map_err(|why| SvgError::unreadable(path, why))?;
+        let text = crate::fs::read_to_string(&source)
+            .map_err(|why| SvgError::unreadable(path, why.into()))?;
         let parsed = roxmltree::Document::parse_with_options(&text, Icon::options())
             .map_err(|why| SvgError::malformed(path, why))?;
         let icon = Icon::root(&parsed, path)?;

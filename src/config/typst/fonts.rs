@@ -32,7 +32,7 @@ impl FontConfig {
     pub fn missing(&self, root: &std::path::Path) -> Option<&std::path::Path> {
         self.paths
             .iter()
-            .find(|dir| !root.join(dir).is_dir())
+            .find(|dir| !crate::fs::is_dir(root.join(dir)))
             .map(PathBuf::as_path)
     }
 }

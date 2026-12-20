@@ -700,9 +700,8 @@ mod tests {
     /// Every `.rs` file under `src/`, with the path each was read from.
     fn sources() -> Vec<std::path::PathBuf> {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).expect("a readable directory") {
-                let path = entry.expect("a readable entry").path();
-                if path.is_dir() {
+            for path in crate::fs::read_dir(dir).expect("a readable directory") {
+                if crate::fs::is_dir(&path) {
                     if path.file_name().is_some_and(|n| n == "tests") {
                         continue;
                     }
@@ -727,7 +726,7 @@ mod tests {
     fn no_diagnostic_interpolates_a_raw_value_inside_a_code_span() {
         let mut offenders = Vec::new();
         for path in sources() {
-            let text = std::fs::read_to_string(&path).expect("readable source");
+            let text = crate::fs::read_to_string(&path).expect("readable source");
             let everything = path.components().any(|c| c.as_os_str() == "error");
             for (line, message) in Scan::new(&text, everything).messages() {
                 if spans(&message).any(shorthand) {
@@ -776,7 +775,7 @@ mod tests {
     fn no_markup_call_wraps_a_value_it_already_wraps() {
         let mut offenders = Vec::new();
         for path in sources() {
-            let text = std::fs::read_to_string(&path).expect("readable source");
+            let text = crate::fs::read_to_string(&path).expect("readable source");
             for call in arguments(&text) {
                 if call.contains("Code(") || call.contains("Text(") {
                     offenders.push(format!("{}: markup!({call})", path.display()));

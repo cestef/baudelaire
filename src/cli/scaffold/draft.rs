@@ -48,7 +48,7 @@ impl Draft {
         ui: &Ui,
     ) -> Result<Self> {
         let path = args.target(config);
-        if path.exists() {
+        if crate::fs::exists(&path) {
             return Err(crate::error::ScaffoldError::already_exists(&path).into());
         }
         let collection = config.collection_for(&path);

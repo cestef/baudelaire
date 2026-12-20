@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use crate::error::Op;
 use crate::error::fs::FsError;
-use crate::error::{Op, Result};
+
+type Result<T> = std::result::Result<T, FsError>;
 
 /// A leading `~` replaced by `home`, and any other path left alone.
 ///
@@ -22,7 +24,7 @@ pub fn expanded(path: impl AsRef<Path>) -> PathBuf {
 
 pub fn canonicalize(path: impl AsRef<Path>) -> Result<PathBuf> {
     let path = path.as_ref();
-    std::fs::canonicalize(path).map_err(|e| FsError::new(Op::Canonicalize, path, e).into())
+    std::fs::canonicalize(path).map_err(|e| FsError::new(Op::Canonicalize, path, e))
 }
 
 /// Canonicalize best-effort: the canonical path when resolvable, else the

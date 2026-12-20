@@ -9,7 +9,6 @@
 //! ```
 
 use std::collections::{BTreeMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -246,7 +245,7 @@ impl Cache {
         ui: &Ui,
     ) -> Result<Self> {
         let manifest = dir.join(MANIFEST);
-        let prev = fs::read(&manifest).map_or_else(
+        let prev = crate::fs::read(&manifest).map_or_else(
             |_| Manifest::default(),
             |bytes| match serde_json::from_slice(&bytes) {
                 Ok(prev) => prev,
@@ -441,7 +440,7 @@ impl Cache {
         let roots = self.roots();
         let hit = self.enabled
             && self.prev.config.as_ref() == Some(&self.config)
-            && path.exists()
+            && crate::fs::exists(path)
             && self.prev.bundles.get(id).is_some_and(|entry| {
                 &entry.hash == fingerprint
                     && self.intact(&entry.deps)
@@ -466,7 +465,7 @@ impl Cache {
         let hit = self.enabled
             && self.prev.config.as_ref() == Some(&self.config)
             && self.prev.emitted.get(name) == Some(inputs)
-            && claims.iter().all(|path| path.exists());
+            && claims.iter().all(crate::fs::exists);
         if hit {
             self.next.emitted.insert(name.to_owned(), *inputs);
         }

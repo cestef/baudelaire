@@ -75,6 +75,6 @@ impl crate::config::Config {
         }
         [self.paths.assets.join(FILE), self.root.join(FILE)]
             .into_iter()
-            .find(|path| path.is_file())
+            .find(|path| crate::fs::is_file(path))
     }
 }

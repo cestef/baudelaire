@@ -355,11 +355,11 @@ mod tests {
     fn served() -> (tempfile::TempDir, Route) {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dist = tmp.path().join("public");
-        std::fs::create_dir_all(dist.join("posts/a")).expect("mkdir");
-        std::fs::write(dist.join("index.html"), "home").expect("write");
-        std::fs::write(dist.join("posts/a/index.html"), "a").expect("write");
-        std::fs::write(dist.join("posts/flat.html"), "flat").expect("write");
-        std::fs::write(tmp.path().join("secret.txt"), "not yours").expect("write");
+        crate::fs::create_dir_all(dist.join("posts/a")).expect("mkdir");
+        crate::fs::write(dist.join("index.html"), "home").expect("write");
+        crate::fs::write(dist.join("posts/a/index.html"), "a").expect("write");
+        crate::fs::write(dist.join("posts/flat.html"), "flat").expect("write");
+        crate::fs::write(tmp.path().join("secret.txt"), "not yours").expect("write");
         let route = Route {
             dist: crate::fs::canonicalize(&dist).expect("canonical"),
             base: String::new(),
@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn a_request_cannot_escape_the_served_root() {
         let (tmp, route) = served();
-        std::fs::write(tmp.path().join("secret.txt"), "not yours").expect("write");
+        crate::fs::write(tmp.path().join("secret.txt"), "not yours").expect("write");
         for url in [
             "/../secret.txt",
             "/posts/../../secret.txt",

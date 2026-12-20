@@ -508,7 +508,7 @@ mod tests {
     /// A dist of `n` files, named so their plan order is their name order.
     fn dist(dir: &std::path::Path, n: usize) -> Dist {
         for i in 0..n {
-            std::fs::write(dir.join(format!("{i:03}.html")), format!("page {i}")).unwrap();
+            crate::fs::write(dir.join(format!("{i:03}.html")), format!("page {i}")).unwrap();
         }
         Dist::scan(dir).expect("a scannable dist")
     }
@@ -527,8 +527,8 @@ mod tests {
     fn a_link_out_of_dist_is_neither_listed_nor_read() {
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("dist");
-        std::fs::create_dir(&out).unwrap();
-        std::fs::write(tmp.path().join("secret"), "s3cret").unwrap();
+        crate::fs::create_dir_all(&out).unwrap();
+        crate::fs::write(tmp.path().join("secret"), "s3cret").unwrap();
         std::os::unix::fs::symlink(tmp.path().join("secret"), out.join("leak")).unwrap();
         let dist = dist(&out, 1);
 

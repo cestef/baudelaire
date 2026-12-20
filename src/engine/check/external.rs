@@ -11,8 +11,9 @@ use wax::{Glob, Program};
 
 use super::Compiled;
 use crate::config::{Config, ExternalConfig};
+use crate::error::fs::FsError;
 use crate::error::warning::{Unreachable, UnreachableLinks};
-use crate::error::{ContentError, Dead, DeadLinks, Result};
+use crate::error::{ContentError, Dead, DeadLinks, Op, Result};
 use crate::ui::Ui;
 
 pub(in crate::engine) struct External;
@@ -219,7 +220,7 @@ impl Verified {
     /// the worst case is re-checking every link, which is what a first run does
     /// anyway.
     fn load(config: &Config) -> Self {
-        std::fs::read_to_string(Self::path(config))
+        crate::fs::read_to_string(Self::path(config))
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()
@@ -263,12 +264,10 @@ impl Verified {
     /// a check that otherwise passed.
     fn save(&self, config: &Config) {
         let path = Self::path(config);
-        let written = path
-            .parent()
-            .map(std::fs::create_dir_all)
-            .transpose()
-            .and_then(|_| serde_json::to_vec(self).map_err(std::io::Error::other))
-            .and_then(|json| std::fs::write(&path, json));
+        let written = serde_json::to_vec(self)
+            .map_err(std::io::Error::other)
+            .map_err(|e| FsError::new(Op::Write, &path, e))
+            .and_then(|json| crate::fs::write_all(&path, json));
         if let Err(e) = written {
             tracing::debug!(path = %path.display(), "link record not saved: {e}");
         }

@@ -74,7 +74,7 @@ impl Source for Local {
     fn parse(&self, spec: &str) -> Option<Origin> {
         let looks = Self::PREFIXES.iter().any(|prefix| spec.starts_with(prefix));
         let path = Self::resolve(spec);
-        (looks || path.is_dir()).then_some(Origin::Path { path })
+        (looks || crate::fs::is_dir(&path)).then_some(Origin::Path { path })
     }
 
     fn owns(&self, origin: &Origin) -> bool {
@@ -97,7 +97,7 @@ mod tests {
     fn a_path_is_claimed_by_its_spelling_or_by_being_there() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = tmp.path().join("plume");
-        std::fs::create_dir_all(&dir).expect("mkdir");
+        crate::fs::create_dir_all(&dir).expect("mkdir");
 
         assert!(Local.parse("./nowhere").is_some(), "a spelling is enough");
         assert!(Local.parse(&dir.display().to_string()).is_some());
@@ -108,12 +108,12 @@ mod tests {
     fn a_read_leaves_the_history_and_the_other_copy_s_record() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = tmp.path().join("plume");
-        std::fs::create_dir_all(dir.join(".git")).expect("mkdir");
-        std::fs::create_dir_all(dir.join("templates")).expect("mkdir");
-        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").expect("write");
-        std::fs::write(dir.join(Lock::FILE), "{}").expect("write");
-        std::fs::write(dir.join("templates/page.typ"), "#let page = 1\n").expect("write");
-        std::fs::write(dir.join("theme.kdl"), "lang \"fr\"\n").expect("write");
+        crate::fs::create_dir_all(dir.join(".git")).expect("mkdir");
+        crate::fs::create_dir_all(dir.join("templates")).expect("mkdir");
+        crate::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/main\n").expect("write");
+        crate::fs::write(dir.join(Lock::FILE), "{}").expect("write");
+        crate::fs::write(dir.join("templates/page.typ"), "#let page = 1\n").expect("write");
+        crate::fs::write(dir.join("theme.kdl"), "lang \"fr\"\n").expect("write");
 
         let fetched = Local
             .fetch(&Origin::Path { path: dir }, &Fetching::default())
@@ -130,7 +130,7 @@ mod tests {
     fn an_empty_directory_is_not_a_theme() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = tmp.path().join("hollow");
-        std::fs::create_dir_all(&dir).expect("mkdir");
+        crate::fs::create_dir_all(&dir).expect("mkdir");
         assert!(
             Local
                 .fetch(&Origin::Path { path: dir }, &Fetching::default())
@@ -143,9 +143,9 @@ mod tests {
     fn a_link_out_of_the_directory_is_not_read_into_the_theme() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = tmp.path().join("plume");
-        std::fs::create_dir_all(dir.join("static")).expect("mkdir");
-        std::fs::write(tmp.path().join("secret"), "s3cret").expect("write");
-        std::fs::write(dir.join("theme.kdl"), "lang \"fr\"\n").expect("write");
+        crate::fs::create_dir_all(dir.join("static")).expect("mkdir");
+        crate::fs::write(tmp.path().join("secret"), "s3cret").expect("write");
+        crate::fs::write(dir.join("theme.kdl"), "lang \"fr\"\n").expect("write");
         std::os::unix::fs::symlink(tmp.path().join("secret"), dir.join("static/leak"))
             .expect("link");
         std::os::unix::fs::symlink(tmp.path(), dir.join("up")).expect("link");

@@ -79,7 +79,7 @@ impl CleanArgs {
         let (dirs, refused): (Vec<PathBuf>, Vec<PathBuf>) = self
             .targets(config)
             .into_iter()
-            .filter(|dir| dir.exists())
+            .filter(|dir| crate::fs::exists(dir))
             .partition(|dir| Self::removable(dir, root));
         for dir in refused {
             ui.warn(CleanRefused { dir });
@@ -115,7 +115,7 @@ impl CleanArgs {
     fn config(cx: &Cx) -> Result<Config> {
         match cx.announced("cleaning") {
             Ok(config) => Ok(config),
-            Err(error) if cx.cli.global.config.exists() => {
+            Err(error) if crate::fs::exists(&cx.cli.global.config) => {
                 cx.ui.banner("cleaning");
                 cx.ui.warn(CleanDefaults {
                     errors: vec![error],
@@ -213,7 +213,7 @@ mod tests {
     fn project() -> (tempfile::TempDir, Config) {
         let tmp = tempfile::tempdir().expect("tempdir");
         let root = tmp.path().to_path_buf();
-        std::fs::create_dir_all(root.join("cache")).expect("mkdir");
+        crate::fs::create_dir_all(root.join("cache")).expect("mkdir");
         let mut config = Config {
             root: root.clone(),
             ..Config::default()
@@ -236,7 +236,7 @@ mod tests {
         args.sweep(&ui, &config, tmp.path(), &Declines)
             .expect("a dry run removes nothing and fails at nothing");
         assert_eq!(ui.warnings(), 1);
-        assert!(tmp.path().join("cache").is_dir());
+        assert!(crate::fs::is_dir(tmp.path().join("cache")));
     }
 
     #[test]
@@ -246,6 +246,6 @@ mod tests {
         CleanArgs::default()
             .sweep(&ui, &config, tmp.path(), &Declines)
             .expect("a refusal is an answer, not a failure");
-        assert!(tmp.path().join("cache").is_dir());
+        assert!(crate::fs::is_dir(tmp.path().join("cache")));
     }
 }

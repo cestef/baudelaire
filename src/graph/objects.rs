@@ -5,7 +5,6 @@
 //! unbounded.
 
 use std::collections::{BTreeMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
@@ -38,7 +37,7 @@ impl Objects {
     /// file: it is still referenced and its path exists, so nothing else would
     /// ever rewrite it.
     pub(super) fn read(&mut self, blob: &Hash) -> Option<String> {
-        let html = fs::read_to_string(self.path(blob)).ok()?;
+        let html = crate::fs::read_to_string(self.path(blob)).ok()?;
         if Hash::of_bytes(html.as_bytes()) != *blob {
             self.corrupt.insert(*blob);
             return None;
@@ -70,20 +69,20 @@ impl Objects {
     /// regenerable, so a housekeeping failure never fails a build.
     pub(super) fn prune(&self, live: &HashSet<Hash>) {
         let live: HashSet<String> = live.iter().map(Hash::hex).collect();
-        let Ok(shards) = fs::read_dir(self.root.join(Hash::OBJECTS)) else {
+        let Ok(shards) = crate::fs::read_dir(self.root.join(Hash::OBJECTS)) else {
             return;
         };
-        for shard in shards.flatten() {
-            let Ok(blobs) = fs::read_dir(shard.path()) else {
+        for shard in shards {
+            let Ok(blobs) = crate::fs::read_dir(&shard) else {
                 continue;
             };
-            for blob in blobs.flatten() {
+            for blob in blobs {
                 let referenced = blob
                     .file_name()
-                    .to_str()
+                    .and_then(|name| name.to_str())
                     .is_some_and(|name| live.contains(name));
                 if !referenced {
-                    let _ = fs::remove_file(blob.path());
+                    let _ = crate::fs::remove_file(&blob);
                 }
             }
         }
@@ -97,13 +96,13 @@ impl Objects {
     pub(super) fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         let tmp = path.with_extension("tmp");
         crate::fs::write(&tmp, bytes)?;
-        crate::fs::rename(&tmp, path)
+        Ok(crate::fs::rename(&tmp, path)?)
     }
 
     /// Whether a blob still has to be written: it is missing, or the copy on
     /// disk was found corrupt this build.
     fn stale(&self, blob: &Hash) -> bool {
-        self.corrupt.contains(blob) || !self.path(blob).exists()
+        self.corrupt.contains(blob) || !crate::fs::exists(self.path(blob))
     }
 
     /// Absolute path of a blob, laid out by [`Hash::object`].

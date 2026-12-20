@@ -162,14 +162,12 @@ mod tests {
                 .expect("install");
             assert!(!written.is_empty(), "{} wrote nothing", theme.name);
             assert!(
-                dir.join("theme.kdl").is_file(),
+                crate::fs::is_file(dir.join("theme.kdl")),
                 "{}: no theme.kdl",
                 theme.name
             );
             assert!(
-                dir.join("templates")
-                    .read_dir()
-                    .is_ok_and(|d| d.count() > 0),
+                crate::fs::read_dir(dir.join("templates")).is_ok_and(|d| !d.is_empty()),
                 "{}: no templates",
                 theme.name
             );

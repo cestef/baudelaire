@@ -62,11 +62,11 @@ impl CheckArgs {
                 .map_err(|e| crate::error::FsError::new(crate::error::fs::Op::Read, path, e))?;
             return Ok(text);
         }
-        crate::fs::read_to_string(path).map_err(|e| match e {
-            BaudelaireErrorKind::Fs(fs) if fs.kind() == std::io::ErrorKind::NotFound => {
+        crate::fs::read_to_string(path).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => {
                 ConfigError::not_found(&path.display().to_string()).into()
             }
-            other => other,
+            _ => BaudelaireErrorKind::from(e),
         })
     }
 

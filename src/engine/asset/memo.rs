@@ -62,7 +62,7 @@ impl Memo {
         if !self.enabled {
             return None;
         }
-        let json = std::fs::read(self.entry(key)).ok()?;
+        let json = crate::fs::read(self.entry(key)).ok()?;
         let rendered: Rendered = serde_json::from_slice(&json).ok()?;
         let primary = match rendered.primary {
             Some(blob) => Some(self.blob(&blob)?),
@@ -118,8 +118,8 @@ impl Memo {
         let Ok(json) = serde_json::to_vec(&rendered) else {
             return;
         };
-        let _ = std::fs::create_dir_all(&self.dir);
-        let _ = std::fs::write(self.entry(key), json);
+        let _ = crate::fs::create_dir_all(&self.dir);
+        let _ = crate::fs::write(self.entry(key), json);
     }
 
     fn entry(&self, key: &Hash) -> PathBuf {
@@ -136,7 +136,7 @@ impl Memo {
     /// A blob's bytes, verified against the name that claims their hash so a
     /// torn write is a miss rather than a corrupt asset.
     fn blob(&self, hash: &Hash) -> Option<Vec<u8>> {
-        let bytes = std::fs::read(self.object(hash)).ok()?;
+        let bytes = crate::fs::read(self.object(hash)).ok()?;
         (Hash::of_bytes(&bytes) == *hash).then_some(bytes)
     }
 }
@@ -169,7 +169,7 @@ mod tests {
         );
 
         let blob = memo.object(&Hash::of_bytes(b"rendered"));
-        std::fs::write(&blob, b"tor").expect("truncate");
+        crate::fs::write(&blob, b"tor").expect("truncate");
         assert!(memo.get(&key).is_none(), "a torn blob reads as a miss");
 
         memo.put(&key, Some(b"rendered"), &[]);

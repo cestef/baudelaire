@@ -366,7 +366,7 @@ impl<'a> Prepare<'a> {
         };
         let mut entries: Vec<(String, Value)> = Vec::new();
         for path in crate::fs::read_dir(dir)? {
-            if !path.is_file() || is_page(&path) {
+            if !crate::fs::is_file(&path) || is_page(&path) {
                 continue;
             }
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
@@ -454,7 +454,7 @@ impl<'a> Prepare<'a> {
     /// Whether any layer carries `template`: the project's directory, else the
     /// theme's, in the order [`Self::dir`] resolves in.
     fn supplied(&self, template: &str) -> bool {
-        self.config.paths.templates.join(template).is_file()
+        crate::fs::is_file(self.config.paths.templates.join(template))
             || self.theme.is_some_and(|theme| theme.has_template(template))
     }
 
@@ -464,7 +464,7 @@ impl<'a> Prepare<'a> {
     pub(in crate::engine) fn dir(&self, template: &str) -> String {
         match self.theme {
             Some(theme)
-                if !self.config.paths.templates.join(template).is_file()
+                if !crate::fs::is_file(self.config.paths.templates.join(template))
                     && theme.has_template(template) =>
             {
                 theme.templates()

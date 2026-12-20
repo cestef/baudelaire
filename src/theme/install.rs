@@ -338,11 +338,11 @@ mod tests {
         theme.install(&at(&dir)).expect("install");
 
         let style = dir.join("assets/style.css");
-        std::fs::write(&style, MINE).expect("edit");
+        crate::fs::write(&style, MINE).expect("edit");
         for run in 1..=2 {
             theme.update(&at(&dir), false).expect("update");
             assert_eq!(
-                std::fs::read(&style).expect("read"),
+                crate::fs::read(&style).expect("read"),
                 MINE,
                 "update {run} took the edit"
             );
@@ -358,16 +358,16 @@ mod tests {
         let checkout = tmp.path().join("checkout");
         let dir = tmp.path().join("themes/albatros");
         albatros().install(&at(&checkout)).expect("install");
-        std::fs::create_dir_all(tmp.path().join("themes")).expect("mkdir");
+        crate::fs::create_dir_all(tmp.path().join("themes")).expect("mkdir");
         std::os::unix::fs::symlink(&checkout, &dir).expect("link");
 
         Lock::uninstall(&dir, true).expect("remove");
 
         assert!(
-            checkout.is_dir(),
+            crate::fs::is_dir(&checkout),
             "the link's target is not the theme's to delete"
         );
-        assert!(dir.symlink_metadata().expect("link").is_symlink());
+        assert!(dir.is_symlink());
     }
 
     #[test]
@@ -376,20 +376,20 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = tmp.path().join("albatros");
         let outside = tmp.path().join("outside");
-        std::fs::create_dir_all(&outside).expect("mkdir");
+        crate::fs::create_dir_all(&outside).expect("mkdir");
         let theme = albatros();
         theme.install(&at(&dir)).expect("install");
 
         let victim = outside.join("style.css");
-        std::fs::write(&victim, b"precious").expect("write");
-        std::fs::remove_dir_all(dir.join("assets")).expect("rm assets");
+        crate::fs::write(&victim, b"precious").expect("write");
+        crate::fs::remove_dir_all(dir.join("assets")).expect("rm assets");
         std::os::unix::fs::symlink(&outside, dir.join("assets")).expect("link");
 
         theme.update(&at(&dir), true).expect("update");
         Lock::uninstall(&dir, true).expect("remove");
 
-        assert_eq!(std::fs::read(&victim).expect("read"), b"precious");
-        assert_eq!(std::fs::read_dir(&outside).expect("ls").count(), 1);
+        assert_eq!(crate::fs::read(&victim).expect("read"), b"precious");
+        assert_eq!(crate::fs::read_dir(&outside).expect("ls").len(), 1);
     }
 
     /// A file already there when the install ran was never ours, so the record
@@ -399,14 +399,14 @@ mod tests {
         const MINE: &[u8] = b"/* mine */\n";
         let tmp = tempfile::tempdir().expect("tempdir");
         let dir = tmp.path().join("albatros");
-        std::fs::create_dir_all(dir.join("assets")).expect("mkdir");
+        crate::fs::create_dir_all(dir.join("assets")).expect("mkdir");
         let style = dir.join("assets/style.css");
-        std::fs::write(&style, MINE).expect("write");
+        crate::fs::write(&style, MINE).expect("write");
 
         let theme = albatros();
         theme.install(&at(&dir)).expect("install");
         let tracked = theme.update(&at(&dir), false).expect("update");
-        assert_eq!(std::fs::read(&style).expect("read"), MINE);
+        assert_eq!(crate::fs::read(&style).expect("read"), MINE);
         assert!(
             tracked
                 .iter()
@@ -415,7 +415,7 @@ mod tests {
         );
 
         Lock::uninstall(&dir, true).expect("remove");
-        assert_eq!(std::fs::read(&style).expect("read"), MINE);
+        assert_eq!(crate::fs::read(&style).expect("read"), MINE);
     }
 
     /// A second `add` writes no file, so it must record none either.
@@ -443,7 +443,7 @@ mod tests {
             "an untouched older file read as the author's"
         );
         theme.update(&at(&dir), false).expect("update");
-        assert_ne!(std::fs::read(dir.join(rel)).expect("read"), OLD);
+        assert_ne!(crate::fs::read(dir.join(rel)).expect("read"), OLD);
     }
 
     #[test]
@@ -457,7 +457,7 @@ mod tests {
         let rel = "templates/page.typ";
         age(&dir, rel, OLD, None);
         theme.update(&at(&dir), false).expect("update");
-        assert_ne!(std::fs::read(dir.join(rel)).expect("read"), OLD);
+        assert_ne!(crate::fs::read(dir.join(rel)).expect("read"), OLD);
     }
 
     #[test]
@@ -487,7 +487,7 @@ mod tests {
         const THEIRS: &[u8] = b"not the theme's\n";
         let tmp = tempfile::tempdir().expect("tempdir");
         let outside = tmp.path().join("secret");
-        std::fs::write(&outside, THEIRS).expect("write");
+        crate::fs::write(&outside, THEIRS).expect("write");
 
         let dir = tmp.path().join("albatros");
         albatros().install(&at(&dir)).expect("install");
@@ -507,12 +507,12 @@ mod tests {
         );
 
         Lock::uninstall(&dir, true).expect("remove");
-        assert_eq!(std::fs::read(&outside).expect("read"), THEIRS);
+        assert_eq!(crate::fs::read(&outside).expect("read"), THEIRS);
     }
 
     /// What an earlier baudelaire's install leaves behind.
     fn age(dir: &std::path::Path, rel: &str, contents: &[u8], version: Option<&str>) {
-        std::fs::write(dir.join(rel), contents).expect("age");
+        crate::fs::write(dir.join(rel), contents).expect("age");
         let mut lock = Lock::read(&at(dir)).expect("lock");
         lock.files
             .insert(rel.to_owned(), crate::graph::Hash::of_bytes(contents).hex());
@@ -523,7 +523,7 @@ mod tests {
     }
 
     fn write(dir: &std::path::Path, lock: &Lock) {
-        std::fs::write(
+        crate::fs::write(
             dir.join(Lock::FILE),
             serde_json::to_vec(lock).expect("json"),
         )

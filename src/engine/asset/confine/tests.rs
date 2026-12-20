@@ -5,9 +5,9 @@ use crate::config::Config;
 
 fn project(include: &[&str]) -> (tempfile::TempDir, Confine) {
     let tmp = tempfile::tempdir().expect("tempdir");
-    std::fs::create_dir_all(tmp.path().join("assets")).expect("mkdir");
-    std::fs::write(tmp.path().join("assets/a.txt"), "listed").expect("write");
-    std::fs::write(tmp.path().join("secret.txt"), "unlisted").expect("write");
+    crate::fs::create_dir_all(tmp.path().join("assets")).expect("mkdir");
+    crate::fs::write(tmp.path().join("assets/a.txt"), "listed").expect("write");
+    crate::fs::write(tmp.path().join("secret.txt"), "unlisted").expect("write");
     let mut config = Config {
         root: tmp.path().to_path_buf(),
         ..Config::default()
@@ -56,8 +56,8 @@ fn a_dotdot_cannot_climb_out_of_the_project() {
 #[cfg(all(unix, feature = "sass"))]
 fn a_linked_file_is_known_by_its_target() {
     let (tmp, confine) = project(&[]);
-    std::fs::create_dir_all(tmp.path().join("assets/vendor")).expect("mkdir");
-    std::fs::write(tmp.path().join("assets/vendor/app.scss"), "").expect("write");
+    crate::fs::create_dir_all(tmp.path().join("assets/vendor")).expect("mkdir");
+    crate::fs::write(tmp.path().join("assets/vendor/app.scss"), "").expect("write");
     std::os::unix::fs::symlink("vendor/app.scss", tmp.path().join("assets/app.scss"))
         .expect("link");
 
@@ -78,7 +78,7 @@ fn a_linked_file_is_known_by_its_target() {
 fn a_link_out_of_the_project_has_no_canonical_name() {
     let (tmp, confine) = project(&[]);
     let outside = tempfile::tempdir().expect("tempdir");
-    std::fs::write(outside.path().join("x.scss"), "").expect("write");
+    crate::fs::write(outside.path().join("x.scss"), "").expect("write");
     std::os::unix::fs::symlink(
         outside.path().join("x.scss"),
         tmp.path().join("assets/x.scss"),

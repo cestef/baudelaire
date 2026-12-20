@@ -65,7 +65,7 @@ impl<'a> Discovery<'a> {
     /// A missing content directory is an empty site when nothing named one, and
     /// an error the walk reports when something did.
     pub fn all(config: &'a Config, project: &'a Project) -> Result<Vec<Collection>> {
-        if !config.paths.content.exists() && !Self::named(config) {
+        if !crate::fs::exists(&config.paths.content) && !Self::named(config) {
             return Ok(Vec::new());
         }
         let tracked = project.tracked();
