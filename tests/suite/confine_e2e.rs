@@ -90,10 +90,15 @@ fn a_script_does_not_discover_a_tsconfig_that_was_not_pinned() {
         "import { n } from \"@util\";\nconsole.log(n);\n",
     );
 
-    site.stats();
+    let out = site.run(&["build"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
 
     let js = site.output("assets/app.js");
     assert!(js.contains("@util"), "{js}");
+    assert!(
+        stderr.contains("unpinned_tsconfig"),
+        "a tsconfig no longer applied is said so: {stderr}"
+    );
 }
 
 #[cfg(feature = "js")]

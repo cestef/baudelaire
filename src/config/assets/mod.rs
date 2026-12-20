@@ -63,3 +63,18 @@ impl AssetConfig {
         self.bundle && cfg!(feature = "js")
     }
 }
+
+impl crate::config::Config {
+    /// The `tsconfig.json` a bundler that searched would have applied and this
+    /// one will not, when bundling with none named: beside the assets, or at
+    /// the project root.
+    pub fn unpinned(&self) -> Option<PathBuf> {
+        const FILE: &str = "tsconfig.json";
+        if !self.assets.bundling() || self.assets.tsconfig.is_some() {
+            return None;
+        }
+        [self.paths.assets.join(FILE), self.root.join(FILE)]
+            .into_iter()
+            .find(|path| path.is_file())
+    }
+}

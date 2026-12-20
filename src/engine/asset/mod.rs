@@ -319,6 +319,11 @@ impl<'a> Assets<'a> {
         Ok(())
     }
 
+    /// The `tsconfig.json` this build does not apply though it once would have.
+    pub fn unpinned(&self) -> Option<PathBuf> {
+        self.config.unpinned()
+    }
+
     /// A render context borrowing this pipeline's config and paths; the bundle
     /// phase builds its own with the bundler attached.
     fn ctx(&self) -> Ctx<'_> {

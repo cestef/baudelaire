@@ -352,6 +352,9 @@ impl Engine {
     fn processed(assets: &Assets<'_>, ui: &Ui) -> Result<crate::engine::asset::Processed> {
         let _step = ui.step("processing assets");
         let processed = assets.process()?;
+        if let Some(path) = assets.unpinned() {
+            ui.warn(crate::error::warning::UnpinnedTsconfig { path });
+        }
         if !processed.unbundled.is_empty() {
             ui.warn(crate::error::warning::UnbundledSources::from(
                 processed.unbundled.clone(),

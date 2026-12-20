@@ -613,3 +613,16 @@ pub struct RemotePathsRefused {
 pub struct RemoteListingPartial {
     pub target: String,
 }
+
+/// The bundler no longer searches for a `tsconfig.json`, since a search walks
+/// up past the project; one sitting where it used to be found is not applied.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("{} is not applied to bundled scripts", Code(.path.display()))]
+#[diagnostic(
+    code(baudelaire::assets::unpinned_tsconfig),
+    severity(warning),
+    help("name it in `assets {{ tsconfig }}` to apply it")
+)]
+pub struct UnpinnedTsconfig {
+    pub path: PathBuf,
+}
