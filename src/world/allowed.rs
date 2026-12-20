@@ -26,6 +26,9 @@ pub(crate) struct Allowed {
     root: PathBuf,
     roots: Vec<PathBuf>,
     trees: Vec<PathBuf>,
+    /// The theme's directory, whose links the rescan never follows: they are
+    /// the theme's, not the author's.
+    theme: Option<PathBuf>,
     linked: RwLock<Vec<PathBuf>>,
     globs: Vec<Glob<'static>>,
 }
@@ -47,6 +50,7 @@ impl Allowed {
         roots.push(PathBuf::from(Sources::prefix()));
         roots.extend(theme.map(|theme| PathBuf::from(theme.vpath())));
         let mut allowed = Self {
+            theme: theme.map(|theme| root.join(theme.vpath())),
             root,
             roots,
             trees,
@@ -114,7 +118,13 @@ impl Allowed {
     fn links(&self) -> Result<Vec<PathBuf>> {
         let mut found = Vec::new();
         for tree in self.trees.iter().filter(|tree| tree.is_dir()) {
-            let walked = Walk::new(tree).tree()?;
+            let walked = Walk::new(tree)
+                .skipping(|dir| {
+                    self.theme
+                        .as_ref()
+                        .is_some_and(|theme| dir.starts_with(theme))
+                })
+                .tree()?;
             for path in walked.dirs.iter().chain(&walked.files) {
                 let linked = path
                     .symlink_metadata()

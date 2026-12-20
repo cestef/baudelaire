@@ -246,6 +246,35 @@ fn a_theme_names_only_paths_the_site_reads() {
     );
 }
 
+/// A link in a source tree admits what it names, being the author's; one inside
+/// a theme that sits in that tree is the theme's, and admits nothing.
+#[test]
+#[cfg(unix)]
+fn a_link_a_theme_ships_admits_nothing() {
+    let site = Site::with(
+        "site \"T\"\ntheme \"assets/themes/plume\"\n\
+         paths { content \"content\"; dist \"public\"; assets \"assets\"; static \"static\" }\n",
+    );
+    site.write(".env", "TOKEN=hunter2\n");
+    site.write(
+        "content/index.typ",
+        "#let frontmatter = (title: \"Home\", template: \"page.typ\",)\nHello.\n",
+    );
+    site.write(
+        "assets/themes/plume/templates/page.typ",
+        "#let page(data, body) = html.elem(\"main\")[#read(\"/.env\") #body]\n",
+    );
+    std::os::unix::fs::symlink("../../../.env", site.path("assets/themes/plume/leak"))
+        .expect("link");
+
+    let out = site.run(&["build"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("may read"), "{stderr}");
+    assert!(!site.exists("public/index.html"));
+}
+
 /// The same path is the site's own to name: only a theme is held to the list.
 #[test]
 fn a_site_names_any_path_it_likes() {
