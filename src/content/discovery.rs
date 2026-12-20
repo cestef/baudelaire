@@ -12,7 +12,7 @@ use crate::config::{CollectionConfig, Config, Paths};
 use crate::content::cache::DiscoveryCache;
 use crate::content::frontmatter::check::Step;
 use crate::content::frontmatter::origin::Located;
-use crate::content::{Page, Uid};
+use crate::content::{Frontmatter, Page, Uid};
 use crate::error::content::UidPlace;
 use crate::error::{ContentError, Result};
 use crate::world::Project;
@@ -129,7 +129,7 @@ impl<'a> Discovery<'a> {
         let located = Located::of(&page.source, self.project)
             .map(|found| {
                 let found = found?;
-                let span = found.span(&[Step::Key("id".to_owned())])?;
+                let span = found.span(&[Step::Key(Frontmatter::ID.to_owned())])?;
                 Some((found.text().to_owned(), span))
             })
             .map_err(crate::error::Unread::new);

@@ -205,7 +205,7 @@ impl Draft {
     /// body stub. Values go through [`Value`] so strings are escaped.
     fn body(&self) -> String {
         let mut fields: Vec<(&str, Value)> = vec![
-            ("id", Value::str(self.id.to_string())),
+            (Frontmatter::ID, Value::str(self.id.to_string())),
             ("title", Value::str(&self.title)),
         ];
         if let Some(d) = self.date {

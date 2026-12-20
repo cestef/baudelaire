@@ -12,7 +12,8 @@ use crate::ui::Code;
 /// A page's stable identity, which survives a rename because it lives in the file.
 ///
 /// It is 63 random bits spelled as an atproto TID, so it is also a valid record
-/// key. Parsing is strict, so one value has exactly one spelling.
+/// key. Parsing is strict, so one value has exactly one spelling: the first
+/// character carries the top three bits, and the 64th is always clear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Uid(u64);
 
@@ -23,15 +24,19 @@ pub enum Malformed {
     Length { got: usize },
     #[error("{} is not one of the characters an id is spelled with", Code(.found))]
     Alphabet { found: char },
-    #[error("an id starts with one of `234567abcdefghij`, and this starts with {}", Code(.found))]
+    #[error("an id starts with one of `234567ab`, and this starts with {}", Code(.found))]
     Top { found: char },
-    #[error("it is {got}, and an id is a string")]
+    #[error("it is {}, and an id is a string", Code(.got))]
     Kind { got: String },
 }
 
 impl Uid {
     /// The characters in a spelled id.
     pub const LEN: usize = 13;
+
+    /// The first digit no id reaches: 13 digits of 5 bits carry 65, an id has 63,
+    /// so the first digit keeps only its low 3.
+    const TOP: u64 = 1 << (5 - (Self::LEN as u64 * 5 - 63));
 
     /// A fresh random id.
     pub fn generate() -> Result<Self, getrandom::Error> {
@@ -62,7 +67,7 @@ impl FromStr for Uid {
                 .zip(0u64..)
                 .find_map(|(byte, digit)| (char::from(*byte) == found).then_some(digit))
                 .ok_or(Malformed::Alphabet { found })?;
-            if index == 0 && digit >= 16 {
+            if index == 0 && digit >= Self::TOP {
                 return Err(Malformed::Top { found });
             }
             bits = bits << 5 | digit;
@@ -134,7 +139,26 @@ mod tests {
     #[test]
     fn the_largest_and_smallest_ids_are_accepted() {
         assert!("2222222222222".parse::<Uid>().is_ok());
-        assert!("jzzzzzzzzzzzz".parse::<Uid>().is_ok());
-        assert!("kzzzzzzzzzzzz".parse::<Uid>().is_err());
+        assert!("bzzzzzzzzzzzz".parse::<Uid>().is_ok());
+        assert_eq!(
+            "czzzzzzzzzzzz".parse::<Uid>(),
+            Err(Malformed::Top { found: 'c' })
+        );
+        assert_eq!(
+            "jzzzzzzzzzzzz".parse::<Uid>(),
+            Err(Malformed::Top { found: 'j' })
+        );
+    }
+
+    #[test]
+    fn every_accepted_spelling_prints_back_as_itself() {
+        for top in "234567abcdefghijklmnopqrstuvwxyz".chars() {
+            for tail in ["2222222222222", "zzzzzzzzzzzzz", "3lbm7wqk2fh6x"] {
+                let spelled: String = std::iter::once(top).chain(tail.chars().skip(1)).collect();
+                if let Ok(uid) = spelled.parse::<Uid>() {
+                    assert_eq!(uid.to_string(), spelled);
+                }
+            }
+        }
     }
 }

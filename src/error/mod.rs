@@ -50,7 +50,7 @@ pub use bundle::BundleError;
 pub use card::CardError;
 pub use clock::ClockError;
 pub use config::{ConfigError, ConfigErrorKind};
-pub use content::ContentError;
+pub use content::{ContentError, Refusal};
 pub use deploy::DeployError;
 pub use entity::EntityError;
 pub use env::EnvError;

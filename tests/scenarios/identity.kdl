@@ -80,6 +80,20 @@ scenario "an id of the wrong type fails the build" {
   }
 }
 
+// 13 digits hold 65 bits and an id has 63: a first digit past `b` would print
+// back as another id, so two pages could pass as distinct and later collide.
+scenario "an id past 63 bits fails the build" {
+  files {
+    "content/a.typ" #"""
+      #let frontmatter = (id: "jzzzzzzzzzzzz", title: "A",)
+      body
+      """#
+  }
+  expect {
+    fails { code "baudelaire::content::malformed_uid" }
+  }
+}
+
 scenario "two pages carrying one id are refused, naming both" {
   files {
     "content/a.typ" #"""

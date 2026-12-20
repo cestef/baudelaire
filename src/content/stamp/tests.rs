@@ -2,6 +2,7 @@ use std::path::Path;
 
 use super::Stamp;
 use crate::content::{Data, Uid};
+use crate::error::Refusal;
 
 fn uid() -> Uid {
     "3lbm7wqk2fh6x".parse().expect("an id")
@@ -14,11 +15,11 @@ fn stamped(path: &str, text: &str, data: &Data) -> String {
     edit.apply(text)
 }
 
-fn refused(path: &str, text: &str, data: &Data) -> bool {
-    matches!(
-        Stamp::new(Path::new(path), text, data, uid()).edit(),
-        Err(crate::error::BaudelaireErrorKind::Content(error)) if error.is_unstampable()
-    )
+fn refused(path: &str, text: &str, data: &Data) -> Option<Refusal> {
+    match Stamp::new(Path::new(path), text, data, uid()).edit() {
+        Err(crate::error::BaudelaireErrorKind::Content(error)) => error.refusal(),
+        _ => None,
+    }
 }
 
 #[test]
@@ -80,17 +81,38 @@ fn a_frontmatter_that_is_not_a_literal_is_refused() {
         "#let frontmatter = build()\n",
         "#let frontmatter = meta\n",
     ] {
-        assert!(refused("a.typ", text, &Data::Export), "{text}");
+        assert_eq!(
+            refused("a.typ", text, &Data::Export),
+            Some(Refusal::Computed),
+            "{text}"
+        );
     }
 }
 
 #[test]
 fn an_imported_frontmatter_is_refused() {
-    assert!(refused(
-        "a.typ",
-        "#import \"meta.typ\": frontmatter\nBody.\n",
-        &Data::Export
-    ));
+    assert_eq!(
+        refused(
+            "a.typ",
+            "#import \"meta.typ\": frontmatter\nBody.\n",
+            &Data::Export
+        ),
+        Some(Refusal::Computed)
+    );
+}
+
+#[test]
+fn a_new_frontmatter_goes_after_a_byte_order_mark() {
+    assert_eq!(
+        stamped("a.typ", "\u{feff}Body.\n", &Data::Empty),
+        "\u{feff}#let frontmatter = (id: \"3lbm7wqk2fh6x\",)\n\nBody.\n"
+    );
+}
+
+#[test]
+fn a_comment_holding_the_line_break_after_the_paren_is_refused_not_written_into() {
+    let text = "#let frontmatter = ( /* meta\n spans */\n  title: \"A\",\n)\n";
+    assert_eq!(refused("a.typ", text, &Data::Export), Some(Refusal::Unheld));
 }
 
 #[cfg(feature = "markdown")]
@@ -136,11 +158,22 @@ mod markdown {
     }
 
     #[test]
-    fn a_block_that_cannot_take_a_first_line_is_refused() {
-        assert!(refused(
-            "a.md",
-            "---\n{title: A}\n---\nBody.\n",
-            &Data::Empty
-        ));
+    fn a_block_that_cannot_take_a_first_line_is_refused_with_its_parser_s_reason() {
+        let text = "---\n{title: A}\n---\nBody.\n";
+        assert_eq!(refused("a.md", text, &Data::Empty), Some(Refusal::Unparsed));
+        let Err(crate::error::BaudelaireErrorKind::Content(error)) =
+            Stamp::new(Path::new("a.md"), text, &Data::Empty, uid()).edit()
+        else {
+            panic!("refused");
+        };
+        assert!(std::error::Error::source(&*error).is_some());
+    }
+
+    #[test]
+    fn a_new_block_goes_after_a_byte_order_mark() {
+        assert_eq!(
+            stamped("a.md", "\u{feff}Body.\n", &Data::Empty),
+            "\u{feff}---\nid: \"3lbm7wqk2fh6x\"\n---\n\nBody.\n"
+        );
     }
 }

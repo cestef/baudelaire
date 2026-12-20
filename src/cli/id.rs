@@ -36,7 +36,7 @@ impl Run for IdArgs {
                     ));
                     stamped += 1;
                 }
-                Err(BaudelaireErrorKind::Content(error)) if error.is_unstampable() => {
+                Err(BaudelaireErrorKind::Content(error)) if error.refusal().is_some() => {
                     refused.push(*error);
                 }
                 Err(error) => return Err(error),

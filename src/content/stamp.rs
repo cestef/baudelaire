@@ -76,6 +76,16 @@ impl<'a> Stamp<'a> {
         self.literal()
     }
 
+    /// Where a new frontmatter goes: after a byte-order mark, which the build
+    /// strips only when it opens the file.
+    fn top(&self) -> usize {
+        if self.text.starts_with('\u{feff}') {
+            '\u{feff}'.len_utf8()
+        } else {
+            0
+        }
+    }
+
     /// The line the author writes by hand where this cannot be done for them.
     fn entry(&self) -> String {
         let uid = crate::codegen::Value::str(self.uid.to_string());
