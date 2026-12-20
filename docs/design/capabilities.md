@@ -82,7 +82,12 @@ ambient open:
 Our own reads, writes, walks, copies, renames and removals take a `&Root` and a
 relative path. `Contained` stays as the lexical parse of a relative path, which
 cap-std then resolves without escaping. `under_real`, `Theme::part`, `Sealed`,
-`Walk::inside`, `Prune::owns`, `Route::within` and `clean::removable` are deleted.
+`Walk::inside`, `Prune::owns` and `Route::within` are deleted. `clean::removable`
+stays: it guards a site misconfiguration (a `dist` that is the root or an
+ancestor of it), not a theme escape.
+
+A symlink whose target is an absolute path is an escape to cap-std even when it
+points back inside the root; a relative link inside the root is followed.
 
 ### Escape is a typed error
 
@@ -92,10 +97,12 @@ domain has words for it (`ThemeError::linked`).
 
 ### Walk over a `Dir`
 
-`fs::Walk` becomes a recursion over `Dir::entries` + `DirEntry::open_dir`, which
-cannot leave the root, so the canonical-prefix check goes. It yields relative
-paths and keeps the open `Dir`, so the caller reads through the same handle the
-walk used (closes the `Static::place` copy race). `cap-std-ext::walk` exists, but
+`fs::Beneath` (from `Root::beneath`) recurses over a `Root` and cannot leave it,
+so the canonical-prefix check goes. It yields relative paths, so the caller
+reads through the same handle the walk used (closes the `Static::place` copy
+race); a link out of the root is omitted, as before. The path-based `fs::Walk`
+stays for the unsealed project only (content discovery, font digests), where
+following a link out is on purpose. `cap-std-ext::walk` exists, but
 our walk needs sorting and the `.git`/lock skips, so it stays ours.
 
 ### Typst reads through our loader
@@ -149,11 +156,12 @@ lookups, russh's key load (site-owned), and every subprocess. Each is listed in
 
 ## Milestones
 
-1. **Own fs through `Root`.** `src/fs.rs` splits into `fs/` (`root`, `walk`,
-   `contained`, `ambient`); `fs::Root` and the escape error; `Walk` over `Dir`;
+1. **Own fs through `Root`** (done). `src/fs.rs` splits into `fs/` (`root`,
+   `beneath`, `walk`, `contained`, `ops`, `resolve`); `fs::Root` and the escape
+   error; `Beneath` over a `Root`;
    statics, prune, clean, serve routes, deploy reads, theme install/update/remove
    through their roots; `under_real`, `Walk::inside`, `Prune::owns`,
-   `Route::within`, `clean::removable` deleted.
+   `Route::within` deleted.
 2. **Typst reads.** `Files` loads through the roots and the read allow-list
    (`paths { include }` replaces `serve { include }`, breaking); directory themes
    sealed like package themes, `Sealed` and `Theme::part` deleted; `svg.rs`,
