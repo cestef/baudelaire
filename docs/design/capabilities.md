@@ -87,7 +87,16 @@ stays: it guards a site misconfiguration (a `dist` that is the root or an
 ancestor of it), not a theme escape.
 
 A symlink whose target is an absolute path is an escape to cap-std even when it
-points back inside the root; a relative link inside the root is followed.
+points back inside the root; a relative link inside the root is followed. So is a
+`verbatim` entry that is a link inside its page's directory, which `under_real`
+used to refuse.
+
+`serve` opens the dist root per request rather than once: a build replaces the
+directory between requests, and a handle opened before would serve the old one.
+
+A directory is removed as an entry of its parent, never through its own handle,
+so removing a directory that is a link fails instead of emptying the target
+(`Lock::prune`).
 
 ### Escape is a typed error
 
@@ -100,9 +109,12 @@ domain has words for it (`ThemeError::linked`).
 `fs::Beneath` (from `Root::beneath`) recurses over a `Root` and cannot leave it,
 so the canonical-prefix check goes. It yields relative paths, so the caller
 reads through the same handle the walk used (closes the `Static::place` copy
-race); a link out of the root is omitted, as before. The path-based `fs::Walk`
-stays for the unsealed project only (content discovery, font digests), where
-following a link out is on purpose. `cap-std-ext::walk` exists, but
+race); a link out of the root is omitted, as before. A link to a sibling is
+walked under both names; only a link to a directory already on the way down
+ends its branch. The path-based `fs::Walk` follows every link and checks
+nothing, so it stays for the unsealed project only (content discovery, font
+digests), where following a link out is on purpose; a theme path never goes
+through it. `cap-std-ext::walk` exists, but
 our walk needs sorting and the `.git`/lock skips, so it stays ours.
 
 ### Typst reads through our loader
