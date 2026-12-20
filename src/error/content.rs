@@ -276,6 +276,28 @@ pub enum ContentError {
         places: Vec<UidPlace>,
     },
 
+    #[error("{} cannot be given an id automatically", Text(.path))]
+    #[diagnostic(code(baudelaire::content::unstampable))]
+    Unstampable {
+        path: String,
+        #[help]
+        help: String,
+        #[source_code]
+        page: Option<NamedSource<String>>,
+        #[label("no literal frontmatter to write it into")]
+        span: Option<SourceSpan>,
+    },
+
+    #[error("{} pages could not be given an id", .refused.len())]
+    #[diagnostic(
+        code(baudelaire::content::unstamped),
+        help("every other page was stamped; add the line each one names, by hand")
+    )]
+    Unstamped {
+        #[related]
+        refused: Vec<Self>,
+    },
+
     #[error("the system has no randomness to make a page id from")]
     #[diagnostic(code(baudelaire::content::uid_entropy))]
     UidEntropy {
@@ -611,6 +633,35 @@ impl ContentError {
             second: second.path.clone(),
             places: vec![first, second],
         }
+    }
+
+    /// A page whose frontmatter has nowhere to put `entry`, the line the author
+    /// adds by hand.
+    pub fn unstampable(
+        path: &std::path::Path,
+        source: &str,
+        span: Option<SourceSpan>,
+        entry: &str,
+    ) -> Self {
+        let (page, span) = Self::located(path, source, span);
+        Self::Unstampable {
+            path: path.display().to_string(),
+            help: markup!(
+                "add {} as the first entry of the page's frontmatter, then run `baudelaire id` again",
+                entry
+            ),
+            page,
+            span,
+        }
+    }
+
+    /// Whether this is a page `baudelaire id` declined, as opposed to a failure.
+    pub fn is_unstampable(&self) -> bool {
+        matches!(self, Self::Unstampable { .. })
+    }
+
+    pub fn unstamped(refused: Vec<Self>) -> Self {
+        Self::Unstamped { refused }
     }
 
     pub fn collision(target: &str, first: &str, second: &str) -> Self {

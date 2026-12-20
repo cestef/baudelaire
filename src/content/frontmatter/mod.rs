@@ -60,7 +60,7 @@ type Shape = fn() -> FieldType;
 /// read. Taxonomy keys are configured, so they are recognized dynamically.
 const FIELDS: &[(&str, Shape, Field)] = &[
     (
-        "id",
+        Frontmatter::ID,
         || FieldType::Str,
         |fm, v, at| {
             fm.id = Some(v.uid(at)?);
@@ -301,6 +301,9 @@ impl Frontmatter {
     /// [`EXPORT`](Frontmatter::EXPORT) under, `__`-prefixed so nothing a page
     /// or a template binds can shadow it.
     pub(crate) const ALIAS: &'static str = "__data";
+
+    /// The key holding a page's stable id.
+    pub(crate) const ID: &'static str = "id";
 
     /// The key naming a declared source.
     pub(crate) const SOURCE: &'static str = "source";

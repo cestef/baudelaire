@@ -11,6 +11,11 @@ use crate::error::markdown::{FrontmatterFault, MarkdownError};
 /// What a valid block looks like, for the diagnostic on one that is not.
 pub const HINT: &str = "a `;;;` block is KDL, the language `config.kdl` uses: `title \"A page\"`";
 
+/// One `key` set to the id `value`, spelled as a string.
+pub fn entry(key: &str, value: crate::content::Uid) -> String {
+    format!("{key} \"{value}\"")
+}
+
 /// Read a KDL block into its fields and their spans.
 pub fn parse(text: &str, offset: usize, path: &str, source: &str) -> Result<Block> {
     let doc: KdlDocument =

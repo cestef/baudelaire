@@ -11,6 +11,7 @@ use std::ops::Range;
 
 use typst::foundations::Dict;
 
+use crate::content::Uid;
 use crate::error::Result;
 
 /// The languages a frontmatter block may be written in, each decided by its
@@ -33,6 +34,9 @@ pub const DEPTH: usize = 64;
 /// file, and the path and source a syntax error names and renders from.
 type Read = fn(&str, usize, &str, &str) -> Result<Block>;
 
+/// A dialect's spelling of one `key` set to a page id, as one line.
+type Entry = fn(&str, Uid) -> String;
+
 /// One dialect as this module meets it: the fence that opens a block, the
 /// language that fence declares, and the module that reads it.
 pub struct Fence {
@@ -40,6 +44,7 @@ pub struct Fence {
     pub open: &'static str,
     pub dialect: Dialect,
     read: Read,
+    entry: Entry,
 }
 
 /// The fence that opens and closes a block in each dialect, and the reader
@@ -49,16 +54,19 @@ pub const FENCES: &[Fence] = &[
         open: "---",
         dialect: Dialect::Yaml,
         read: yaml::parse,
+        entry: yaml::entry,
     },
     Fence {
         open: "+++",
         dialect: Dialect::Toml,
         read: toml::parse,
+        entry: toml::entry,
     },
     Fence {
         open: ";;;",
         dialect: Dialect::Kdl,
         read: kdl::parse,
+        entry: kdl::entry,
     },
 ];
 
@@ -75,6 +83,17 @@ impl Dialect {
     /// wrote.
     pub fn parse(self, text: &str, offset: usize, path: &str, source: &str) -> Result<Block> {
         (self.fence().read)(text, offset, path, source)
+    }
+
+    /// One line setting `key` to the id `value` in this dialect, with no line
+    /// ending.
+    pub fn entry(self, key: &str, value: Uid) -> String {
+        (self.fence().entry)(key, value)
+    }
+
+    /// The characters that open and close a block in this dialect.
+    pub fn open(self) -> &'static str {
+        self.fence().open
     }
 
     /// The row that declares this dialect.
@@ -163,6 +182,24 @@ mod tests {
         assert_eq!(Dialect::of_fence("+++"), Some(Dialect::Toml));
         assert_eq!(Dialect::of_fence(";;;"), Some(Dialect::Kdl));
         assert_eq!(Dialect::of_fence("~~~"), None);
+    }
+
+    #[test]
+    fn an_entry_reads_back_as_the_value_it_wrote() {
+        for dialect in [Dialect::Yaml, Dialect::Toml, Dialect::Kdl] {
+            let line = format!(
+                "{}\n",
+                dialect.entry("id", "3lbm7wqk2fh6x".parse().expect("an id"))
+            );
+            let block = dialect
+                .parse(&line, 0, "a.md", &line)
+                .unwrap_or_else(|_| panic!("{dialect:?} should read its own entry"));
+            assert_eq!(
+                block.dict.at("id".into(), None),
+                Ok(typst::foundations::Value::Str("3lbm7wqk2fh6x".into())),
+                "{dialect:?}"
+            );
+        }
     }
 
     #[test]

@@ -15,6 +15,11 @@ use crate::ui::Text;
 /// What a valid block looks like, for the diagnostic on one that is not.
 pub const HINT: &str = "a `---` block is YAML, one `key: value` per line: `title: A page`";
 
+/// One `key` set to the id `value`, spelled as a string.
+pub fn entry(key: &str, value: crate::content::Uid) -> String {
+    format!("{key}: \"{value}\"")
+}
+
 /// Read a YAML block into its fields and their spans.
 pub fn parse(text: &str, offset: usize, path: &str, source: &str) -> Result<Block> {
     let mut reader = Reader::new(text, offset, source);

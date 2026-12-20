@@ -13,6 +13,11 @@ use crate::ui::Text;
 /// What a valid block looks like, for the diagnostic on one that is not.
 pub const HINT: &str = "a `+++` block is TOML: `title = \"A page\"`";
 
+/// One `key` set to the id `value`, spelled as a string.
+pub fn entry(key: &str, value: crate::content::Uid) -> String {
+    format!("{key} = \"{value}\"")
+}
+
 /// Read a TOML block into its fields and their spans; `ImDocument`, never
 /// `DocumentMut`, which despans the document so that every `span()` answers
 /// `None`.

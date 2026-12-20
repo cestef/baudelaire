@@ -27,6 +27,7 @@ mod fonts_e2e;
 mod frontmatter;
 mod history_e2e;
 mod i18n_e2e;
+mod id_e2e;
 mod images_e2e;
 mod incremental_e2e;
 mod navigation_e2e;

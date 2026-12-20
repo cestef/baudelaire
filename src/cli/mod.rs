@@ -10,6 +10,7 @@ pub mod completions;
 pub mod config;
 pub mod deploy;
 mod help;
+pub mod id;
 pub mod init;
 pub mod man;
 pub mod mirror;
@@ -40,6 +41,7 @@ pub use clean::CleanArgs;
 pub use completions::{CompletionsArgs, Shell};
 pub use config::ConfigArgs;
 pub use deploy::DeployArgs;
+pub use id::IdArgs;
 pub use init::InitArgs;
 pub use man::ManArgs;
 pub use mirror::MirrorArgs;
@@ -283,6 +285,8 @@ pub enum Command {
     /// Scaffold a new content file.
     #[command(visible_alias = "n")]
     New(NewArgs),
+    /// Give every page that has no id one, writing it into the page's frontmatter.
+    Id(IdArgs),
     /// Announce the site's metadata to the configured destination (atproto/standard.site).
     #[cfg(feature = "announce")]
     #[command(visible_alias = "a")]
@@ -655,6 +659,7 @@ impl Command {
             Self::Serve(args) => args.run(cx),
             Self::Check(args) => args.run(cx),
             Self::New(args) => args.run(cx),
+            Self::Id(args) => args.run(cx),
             #[cfg(feature = "announce")]
             Self::Announce(args) => args.run(cx),
             Self::Deploy(args) => args.run(cx),

@@ -120,7 +120,7 @@ impl<'a> Origin<'a> {
     }
 
     /// A node of the page's syntax tree, as a span into the page's text.
-    pub(super) fn locate(source: &Source, node: &SyntaxNode) -> Option<SourceSpan> {
+    pub(crate) fn locate(source: &Source, node: &SyntaxNode) -> Option<SourceSpan> {
         let range = source.find(node.span())?.range();
         Some(SourceSpan::new(range.start.into(), range.len()))
     }
@@ -156,7 +156,7 @@ impl<'a> Origin<'a> {
 
     /// The `#let frontmatter = ..` binding anywhere in the tree, so one
     /// declared inside a code block is located too.
-    pub(super) fn binding(node: &SyntaxNode) -> Option<LetBinding<'_>> {
+    pub(crate) fn binding(node: &SyntaxNode) -> Option<LetBinding<'_>> {
         if let Some(binding) = node.cast::<LetBinding>()
             && binding
                 .kind()
