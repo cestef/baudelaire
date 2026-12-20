@@ -18,7 +18,7 @@ impl Target for Typst {
     }
 
     fn mirrored(&self, mirror: &Mirror) -> Result<Mirrored> {
-        let packages = Modules::new(mirror.config).packages();
+        let packages = Modules::new(mirror.config)?.packages();
         let modules = packages.iter().map(Package::specifier).collect();
         let unbuilt: Vec<Code<&str>> = packages
             .iter()

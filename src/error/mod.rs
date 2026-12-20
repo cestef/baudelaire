@@ -16,6 +16,7 @@ pub mod asset;
 pub mod bundle;
 pub mod card;
 pub mod cli;
+pub mod clock;
 pub mod config;
 pub mod content;
 pub mod deploy;
@@ -45,6 +46,7 @@ pub use announce::AnnounceError;
 pub use asset::AssetError;
 pub use bundle::BundleError;
 pub use card::CardError;
+pub use clock::ClockError;
 pub use config::{ConfigError, ConfigErrorKind};
 pub use content::ContentError;
 pub use deploy::DeployError;
@@ -199,6 +201,10 @@ pub enum BaudelaireErrorKind {
     #[error(transparent)]
     #[diagnostic(transparent)]
     Hook(#[from] crate::error::HookError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Clock(#[from] crate::error::ClockError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]

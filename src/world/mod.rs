@@ -12,6 +12,7 @@ use typst::{
     text::{Font, FontBook},
     utils::LazyHash,
 };
+mod clock;
 mod context;
 mod fonts;
 pub(crate) mod generated;
@@ -21,6 +22,7 @@ pub(crate) mod module;
 mod packages;
 pub mod rules;
 
+pub use clock::Clock;
 pub use context::{BuildContext, Mode};
 pub(crate) use packages::{Registry, Store};
 
@@ -55,6 +57,7 @@ pub struct Project {
     /// served: see [`Project::tables_written`].
     files: Arc<RwLock<FileStore<Files>>>,
     root: PathBuf,
+    clock: Clock,
     now: OffsetDateTime,
     context: BuildContext,
     /// The repository the site sits in, discovered once: every build reads git
@@ -76,7 +79,8 @@ impl Project {
     pub fn new(config: &Config, mode: Mode, theme: Option<&crate::theme::Theme>) -> Result<Self> {
         let project_root = crate::fs::canonical(&config.root);
 
-        let now = OffsetDateTime::now_utc();
+        let clock = Clock::system()?;
+        let now = clock.now();
         let repo = crate::git::Repo::discover(&project_root).map(Arc::new);
         let context = BuildContext::detect(repo.as_deref(), now, config, mode);
         let history = Arc::new(Self::walk(repo.as_deref(), &config.content.history));
@@ -141,6 +145,7 @@ impl Project {
                 &config.paths.sources,
             )))),
             root: project_root,
+            clock,
             now,
             context,
         })
@@ -191,8 +196,7 @@ impl Project {
     /// reading it must be compiled against, and the value is fixed when the
     /// library is built, so a world that has fallen behind cannot be reused.
     pub fn current(&self, config: &Config, mode: Mode) -> bool {
-        let now = OffsetDateTime::now_utc();
-        let fresh = BuildContext::detect(self.repo.as_deref(), now, config, mode);
+        let fresh = BuildContext::detect(self.repo.as_deref(), self.clock.now(), config, mode);
         codegen::Value::from(&fresh) == codegen::Value::from(&self.context)
     }
 

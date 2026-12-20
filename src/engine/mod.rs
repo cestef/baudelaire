@@ -306,11 +306,11 @@ impl Engine {
         for table in prepare.generated() {
             table.write(root)?;
         }
-        crate::world::module::Mirrored::new(&self.config)
+        crate::world::module::Mirrored::new(&self.config)?
             .memory()
             .write(root)?;
         #[cfg(feature = "js")]
-        crate::engine::asset::Declarations::of(&self.config).write(root)?;
+        crate::engine::asset::Declarations::of(&self.config)?.write(root)?;
         self.project.tables_written();
         Ok(prepare)
     }

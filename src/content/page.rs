@@ -451,6 +451,9 @@ impl Page {
     }
 
     /// Why this page is not published, or `None` when it is.
+    ///
+    /// Judged by the wall clock, never [`crate::world::Clock`]: Nix exports a
+    /// 1980 `SOURCE_DATE_EPOCH` to every build, which would withhold every post.
     pub fn withheld(&self, drafts: bool, future: bool) -> Option<Withheld> {
         match self {
             _ if self.frontmatter.draft && !drafts => Some(Withheld::Draft),

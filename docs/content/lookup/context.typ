@@ -26,7 +26,7 @@ commit link in the footer.
   align: (left, left, left),
   table.header([Key], [Type], [Is]),
   [`version`], [str], [Baudelaire's own version.],
-  [`date`], [str], [The build date, `YYYY-MM-DD`.],
+  [`date`], [str], [The build date, `YYYY-MM-DD`. `SOURCE_DATE_EPOCH` fixes it, as it does `datetime.today()`.],
   [`mode`], [str], [`build`, `serve`, or `check`.],
   [`profile`], [str], [The active #link("../configure/profiles.typ")[`--profile`]. Absent when none is set.],
   [`git`], [dict], [Repository state. Absent outside a git repository.],
@@ -89,6 +89,11 @@ typst {
 Values arrive as strings, whatever they look like in KDL. `baudelaire` is
 reserved for the block above. For constants that also need to reach client
 JavaScript, use `client { }` instead.
+
+`SOURCE_DATE_EPOCH` is the reproducible-builds variable `typst` also reads:
+whole seconds since 1970. It moves the date a page displays and nothing else.
+Drafts, scheduled posts and `expiry` are judged by the real date, because Nix
+sets the variable to 1980 for every build and would otherwise hide every post.
 
 #callout(kind: "note")[
   The `sys.inputs.baudelaire.*` facts are tracked per value: a new commit

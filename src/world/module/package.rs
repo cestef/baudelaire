@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use crate::codegen::Value;
 use crate::config::Config;
+use crate::error::ClockError;
 use crate::generated::{File, Generated};
 use crate::world::BuildContext;
 
@@ -48,10 +49,10 @@ impl Mirrored {
     }
 
     /// The modules as this project would serve them.
-    pub fn new(config: &Config) -> Self {
+    pub fn new(config: &Config) -> Result<Self, ClockError> {
         let root = crate::fs::canonical(&config.root);
-        let tree = Value::from(&BuildContext::of(config));
-        Self {
+        let tree = Value::from(&BuildContext::of(config)?);
+        Ok(Self {
             modules: Modules::new(
                 &super::ModuleCx {
                     context: &tree,
@@ -61,7 +62,7 @@ impl Mirrored {
                 },
                 &root,
             ),
-        }
+        })
     }
 
     /// Every module, in the order the registry holds them.

@@ -17,7 +17,7 @@ impl Target for Types {
     }
 
     fn mirrored(&self, mirror: &Mirror) -> Result<Mirrored> {
-        let declarations = Declarations::of(mirror.config);
+        let declarations = Declarations::of(mirror.config)?;
         Ok(Mirrored {
             base: mirror.config.root.clone(),
             modules: declarations.modules().to_vec(),

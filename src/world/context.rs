@@ -3,8 +3,10 @@
 
 use time::OffsetDateTime;
 
+use super::Clock;
 use crate::codegen;
 use crate::config::Config;
+use crate::error::ClockError;
 use crate::git::{Head, Repo};
 
 /// How the site is being produced, exposed as `sys.inputs.baudelaire.mode`.
@@ -94,15 +96,15 @@ impl BuildContext {
     /// The context a build of `config`'s project would see right now, for the
     /// generators that run outside a build and still have to serve what one
     /// would.
-    pub fn of(config: &Config) -> Self {
+    pub fn of(config: &Config) -> Result<Self, ClockError> {
         let root = crate::fs::canonical(&config.root);
         let repo = Repo::discover(&root);
-        Self::detect(
+        Ok(Self::detect(
             repo.as_ref(),
-            OffsetDateTime::now_utc(),
+            Clock::system()?.now(),
             config,
             Mode::Build,
-        )
+        ))
     }
 
     /// Detect build metadata for a site in `repo`, or in no repository at all.
