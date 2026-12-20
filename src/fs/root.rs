@@ -131,6 +131,16 @@ impl Root {
         self.run(Op::Read, rel, |dir| dir.symlink_metadata(rel))
     }
 
+    /// The path `rel` names once its symlinks are resolved, relative to this
+    /// root; `""` is the root itself.
+    pub fn canonicalize(&self, rel: impl AsRef<Path>) -> Outcome<PathBuf> {
+        let rel = rel.as_ref();
+        let named = Some(rel).filter(|rel| !rel.as_os_str().is_empty());
+        self.run(Op::Canonicalize, rel, |dir| {
+            dir.canonicalize(named.unwrap_or_else(|| Path::new(".")))
+        })
+    }
+
     pub fn is_file(&self, rel: impl AsRef<Path>) -> bool {
         self.dir.is_file(rel)
     }

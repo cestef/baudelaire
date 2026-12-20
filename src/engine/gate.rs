@@ -2,6 +2,8 @@
 //! withholds ([`INERT`]), both read once by `Engine::new` so the whole build
 //! agrees on one answer.
 
+use std::path::{Path, PathBuf};
+
 use crate::config::{BundleFormat, Config};
 use crate::error::warning::{FeatureMissing, SettingInert};
 
@@ -352,15 +354,22 @@ impl Gate {
             .any(|(_, bundle)| bundle.enabled() && bundle.formats().contains(&format))
     }
 
+    /// Every file under `dir`, or none when it is missing or unreadable: a
+    /// probe answers "is there one", and a failed read finds nothing to lose.
+    fn files(dir: &Path) -> Vec<PathBuf> {
+        crate::fs::Root::open(dir)
+            .ok()
+            .and_then(|root| root.beneath().files().ok())
+            .unwrap_or_default()
+    }
+
     /// Whether this site has markdown pages to lose: the capability is on and
     /// at least one `.md` file sits under the content tree. A filesystem probe
     /// rather than a config read, because a markdown page asks for nothing: it
     /// is a file.
     fn markdown(config: &Config) -> bool {
         config.content.markdown.enabled
-            && crate::fs::Walk::new(&config.paths.content)
-                .files()
-                .unwrap_or_default()
+            && Self::files(&config.paths.content)
                 .iter()
                 .any(|path| Config::has_ext(path, Config::MARKDOWN))
     }
@@ -369,9 +378,7 @@ impl Gate {
     /// [`Gate::markdown`] probes the content tree. The theme's tree is not
     /// walked: a theme states the binary it needs.
     fn sass(config: &Config) -> bool {
-        crate::fs::Walk::new(&config.paths.assets)
-            .files()
-            .unwrap_or_default()
+        Self::files(&config.paths.assets)
             .iter()
             .any(|path| Config::SASS.iter().any(|ext| Config::has_ext(path, ext)))
     }

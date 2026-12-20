@@ -49,12 +49,15 @@ impl TailwindSheet {
         if path.is_file() {
             return fs::read_to_string(path).ok().into_iter().collect();
         }
-        fs::Walk::new(path)
+        let Ok(root) = fs::Root::open(path) else {
+            return Vec::new();
+        };
+        root.beneath()
             .files()
             .unwrap_or_default()
             .into_iter()
             .filter(|file| Self::wanted(file, config))
-            .filter_map(|file| fs::read_to_string(&file).ok())
+            .filter_map(|file| root.read_to_string(file).ok())
             .collect()
     }
 

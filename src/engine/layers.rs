@@ -2,6 +2,7 @@
 //! under the project's own, where the project's file always wins.
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
@@ -43,23 +44,19 @@ impl Layers {
     /// A missing directory is not an error: both the theme's and the project's
     /// are optional, and a site with neither simply has no files here.
     pub(super) fn files(&self) -> Result<Vec<Layered>> {
-        let mut found: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();
-        for root in &self.0 {
-            if !root.exists() {
-                continue;
-            }
-            for path in fs::Walk::new(root).files()? {
-                let rel = path
-                    .strip_prefix(root)
-                    .expect("Walk yields paths under root")
-                    .to_path_buf();
-                found.insert(rel, path);
+        let mut found: BTreeMap<PathBuf, Layered> = BTreeMap::new();
+        for dir in &self.0 {
+            let root = match fs::Root::open(dir) {
+                Ok(root) => root,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            for rel in root.beneath().files()? {
+                let path = root.display(&rel);
+                found.insert(rel.clone(), Layered { rel, path });
             }
         }
-        Ok(found
-            .into_iter()
-            .map(|(rel, path)| Layered { rel, path })
-            .collect())
+        Ok(found.into_values().collect())
     }
 }
 
