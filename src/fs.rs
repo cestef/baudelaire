@@ -4,6 +4,7 @@
 mod contained;
 mod ops;
 mod resolve;
+mod root;
 mod walk;
 
 pub use contained::Contained;
@@ -12,4 +13,5 @@ pub use ops::{
     write, write_all, write_atomic,
 };
 pub use resolve::{canonical, canonicalize, expanded, plain, resolved, under_home};
+pub use root::Root;
 pub use walk::{Tree, Walk};

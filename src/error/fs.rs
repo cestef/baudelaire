@@ -24,6 +24,7 @@ pub enum Op {
     Remove,
     Canonicalize,
     Enter,
+    Escape,
 }
 
 impl Op {
@@ -41,6 +42,7 @@ impl Op {
             Self::Remove => ("remove", "remove"),
             Self::Canonicalize => ("resolve", "resolve"),
             Self::Enter => ("enter directory", "enter_directory"),
+            Self::Escape => ("resolve inside its directory", "escape"),
         }
     }
 
@@ -58,7 +60,7 @@ impl fmt::Display for Op {
 /// A filesystem operation that failed on a specific path (or, for a two-path
 /// operation like rename, from one path to another).
 #[derive(Error, Debug)]
-#[error("failed to {op} {}", self.location())]
+#[error("{}", self.summary())]
 pub struct FsError {
     op: Op,
     path: PathBuf,
@@ -93,6 +95,42 @@ impl FsError {
         }
     }
 
+    /// An error from a [`Root`](crate::fs::Root) operation, reported as
+    /// [`Op::Escape`] when the path left the root.
+    pub fn rooted(op: Op, path: impl Into<PathBuf>, source: io::Error) -> Self {
+        Self::new(Self::observed(op, &source), path, source)
+    }
+
+    /// [`rooted`](Self::rooted) for a two-path operation.
+    pub fn rooted_between(
+        op: Op,
+        from: impl Into<PathBuf>,
+        to: impl Into<PathBuf>,
+        source: io::Error,
+    ) -> Self {
+        Self::between(Self::observed(op, &source), from, to, source)
+    }
+
+    /// `op`, or [`Op::Escape`] for the error cap-std builds with `io::Error::new`
+    /// when a path leaves its root: a real `EACCES` always carries an errno, so
+    /// a `PermissionDenied` without one cannot be anything else.
+    fn observed(op: Op, source: &io::Error) -> Op {
+        let escaped =
+            source.kind() == io::ErrorKind::PermissionDenied && source.raw_os_error().is_none();
+        if escaped { Op::Escape } else { op }
+    }
+
+    pub const fn escaped(&self) -> bool {
+        matches!(self.op, Op::Escape)
+    }
+
+    fn summary(&self) -> String {
+        match self.op {
+            Op::Escape => markup!("`{}` leads outside its directory", self.path.display()),
+            op => format!("failed to {op} {}", self.location()),
+        }
+    }
+
     /// The path portion of the message, built through [`markup!`] so a path
     /// carrying a delimiter of its own cannot open a span.
     fn location(&self) -> String {
@@ -113,6 +151,11 @@ impl Diagnostic for FsError {
     }
 
     fn help(&self) -> Option<Box<dyn fmt::Display + '_>> {
+        if self.escaped() {
+            return Some(Box::new(
+                "a symlink or `..` in the path leaves the directory it must stay inside: remove it",
+            ));
+        }
         let hint = match self.source.kind() {
             io::ErrorKind::NotFound => {
                 "the path does not exist: check the spelling and that it was created"
