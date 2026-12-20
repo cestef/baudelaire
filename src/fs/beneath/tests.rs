@@ -69,7 +69,7 @@ fn a_link_out_of_the_root_is_omitted() {
 
 #[test]
 #[cfg(unix)]
-fn a_link_that_stays_inside_is_followed() {
+fn a_link_that_stays_inside_is_followed_and_hides_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let root = root(&tmp);
     root.write_all("real/a.html", "").unwrap();
@@ -77,8 +77,11 @@ fn a_link_that_stays_inside_is_followed() {
 
     let files = root.beneath().files().unwrap();
 
-    assert_eq!(files, [PathBuf::from("alias/a.html")]);
-    assert!(root.is_file(&files[0]));
+    assert_eq!(
+        files,
+        [PathBuf::from("alias/a.html"), PathBuf::from("real/a.html")]
+    );
+    assert!(files.iter().all(|file| root.is_file(file)));
 }
 
 #[test]

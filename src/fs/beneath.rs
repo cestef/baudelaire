@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::{Root, Tree};
@@ -12,9 +11,10 @@ type Skip<'a> = Box<dyn Fn(&Path) -> bool + 'a>;
 ///
 /// A symlink that stays inside the root is followed. One that leaves it is not
 /// part of what the tree holds and is omitted, so a caller that copies what it
-/// finds cannot publish a file the site never wrote. Each directory is entered
-/// at most once by its resolved path, so a link pointing at an ancestor ends
-/// that branch instead of recursing forever.
+/// finds cannot publish a file the site never wrote. A directory whose resolved
+/// path is already on the way down is not entered again, so a link pointing at
+/// an ancestor ends that branch, while a link to a sibling is walked under both
+/// names.
 pub struct Beneath<'a> {
     root: &'a Root,
     skip: Option<Skip<'a>>,
@@ -41,8 +41,8 @@ impl<'a> Beneath<'a> {
     /// Walk the tree, failing if any directory cannot be read.
     pub fn tree(&self) -> Result<Tree> {
         let mut tree = Tree::default();
-        let mut seen = BTreeSet::from([self.root.canonicalize("")?]);
-        self.descend(Path::new(""), &mut seen, &mut tree)?;
+        let mut above = vec![self.root.canonicalize("")?];
+        self.descend(Path::new(""), &mut above, &mut tree)?;
         Ok(tree)
     }
 
@@ -50,27 +50,33 @@ impl<'a> Beneath<'a> {
         Ok(self.tree()?.files)
     }
 
-    fn descend(&self, dir: &Path, seen: &mut BTreeSet<PathBuf>, tree: &mut Tree) -> Result<()> {
+    /// `above` holds the resolved paths of the directories being descended
+    /// through; a dangling link is listed as a file, as the reader that opens it
+    /// reports it better than the walk could.
+    fn descend(&self, dir: &Path, above: &mut Vec<PathBuf>, tree: &mut Tree) -> Result<()> {
         for path in self.root.entries(dir)? {
             match self.root.metadata(&path) {
                 Err(error) if error.escaped() => {}
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(error.into());
+                }
                 Ok(meta) if meta.is_dir() => {
-                    if self.enters(&path, seen)? {
-                        self.descend(&path, seen, tree)?;
-                        tree.dirs.push(path);
+                    if self.skip.as_ref().is_some_and(|skip| skip(&path)) {
+                        continue;
                     }
+                    let real = self.root.canonicalize(&path)?;
+                    if above.contains(&real) {
+                        continue;
+                    }
+                    above.push(real);
+                    self.descend(&path, above, tree)?;
+                    above.pop();
+                    tree.dirs.push(path);
                 }
                 _ => tree.files.push(path),
             }
         }
         Ok(())
-    }
-
-    fn enters(&self, dir: &Path, seen: &mut BTreeSet<PathBuf>) -> Result<bool> {
-        if self.skip.as_ref().is_some_and(|skip| skip(dir)) {
-            return Ok(false);
-        }
-        Ok(seen.insert(self.root.canonicalize(dir)?))
     }
 }
 
