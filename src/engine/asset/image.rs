@@ -10,10 +10,10 @@ use image::{DynamicImage, imageops::FilterType};
 use super::exif::Orientation;
 use crate::config::{Config, JpegConfig, OptimizeConfig, PngConfig, PngStrip, ResponsiveConfig};
 use crate::error::{AssetError, Result};
-use crate::fs;
 use crate::mime::ImageFormat;
 
 use super::{Ctx, Handler, PathExt, Produced, Variant};
+use crate::engine::layers::Layered;
 
 /// Raster images: losslessly optimized (PNG) or re-encoded at a quality (JPEG),
 /// and downscaled into responsive width variants. The smaller of the input and
@@ -37,30 +37,26 @@ impl Handler for Raster {
                 && ImageFormat::from_ext(file.ext()).is_some())
     }
 
-    fn render(
-        &self,
-        file: &Path,
-        _rel: &Path,
-        _map: &super::AssetMap,
-        ctx: &Ctx,
-    ) -> Result<Produced> {
+    fn render(&self, file: &Layered, _map: &super::AssetMap, ctx: &Ctx) -> Result<Produced> {
         Ok(Produced::bytes(Self::tightened(
-            fs::read(file)?,
-            file,
+            file.root.read(&file.rel)?,
+            &file.rel,
             &ctx.config.assets.images.optimize,
         )?))
     }
 
-    fn variants(&self, file: &Path, rel: &Path, ctx: &Ctx) -> Result<Vec<Variant>> {
+    fn variants(&self, file: &Layered, ctx: &Ctx) -> Result<Vec<Variant>> {
         let images = &ctx.config.assets.images;
         if !images.responsive.enabled {
             return Ok(Vec::new());
         }
-        let Ok((full, _)) = image::image_dimensions(file) else {
+        let rel = file.rel.as_path();
+        let bytes = file.root.read(rel)?;
+        let Some((full, _)) = ImageFormat::dimensions(&bytes) else {
             return Ok(Vec::new());
         };
         let widths = images.responsive.applicable(full);
-        let cut = Self::downscaled(file, &widths, &images.responsive, &images.optimize)?;
+        let cut = Self::downscaled(&bytes, rel, &widths, &images.responsive, &images.optimize)?;
         if cut.is_empty() {
             return Ok(Vec::new());
         }
@@ -82,10 +78,11 @@ impl Handler for Raster {
 }
 
 impl Raster {
-    /// `widths` cut from `file`, each optimized like the source it came from,
-    /// as `(width, bytes)` in the order given. Empty for a file this build
-    /// cannot decode, or for no widths at all.
+    /// `widths` cut from the raster `source` named `file`, each optimized like
+    /// the source it came from, as `(width, bytes)` in the order given. Empty for
+    /// a file this build cannot decode, or for no widths at all.
     pub(in crate::engine) fn downscaled(
+        source: &[u8],
         file: &Path,
         widths: &[u32],
         responsive: &ResponsiveConfig,
@@ -97,7 +94,7 @@ impl Raster {
         if widths.is_empty() {
             return Ok(Vec::new());
         }
-        let source = Self::decode(&fs::read(file)?, format, file)?;
+        let source = Self::decode(source, format, file)?;
         widths
             .iter()
             .map(|&width| {

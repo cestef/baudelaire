@@ -112,6 +112,17 @@ impl ImageFormat {
             .map(|(format, ..)| *format)
     }
 
+    /// The pixel size of the raster in `bytes`, read from its header, or `None`
+    /// for bytes this build cannot read as one.
+    #[cfg(feature = "images")]
+    pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+        image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()?
+            .into_dimensions()
+            .ok()
+    }
+
     pub fn mime(self) -> Mime {
         Mime(
             Self::FORMATS

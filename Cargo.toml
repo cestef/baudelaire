@@ -89,7 +89,7 @@ css = ["dep:lightningcss", "dep:parcel_sourcemap"]
 sass = ["dep:grass", "css"]
 
 # TailwindCSS support via encre-css
-tailwind = ["dep:encre-css"]
+tailwind = ["dep:encre-css", "dep:toml"]
 
 # Raster optimization
 images = ["dep:oxipng", "dep:image"]
@@ -177,6 +177,9 @@ grass = { version = "0.13.4", default-features = false, features = [
   "random",
 ], optional = true }
 encre-css = { version = "0.20.1", optional = true }
+# encre-css parses its config from a file path only, so the text it is given is
+# parsed here, after a read through a root; same major as its own.
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"], optional = true }
 rolldown = { version = "1", optional = true }
 tokio = { version = "1.52.3", features = [
   "rt",

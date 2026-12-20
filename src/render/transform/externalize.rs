@@ -12,6 +12,8 @@ use crate::config::Config;
 use crate::error::ImageError;
 use crate::fs::Contained;
 use crate::graph::AssetName;
+#[cfg(feature = "images")]
+use crate::mime::ImageFormat;
 use crate::render::Candidate;
 use crate::world::Project;
 
@@ -142,6 +144,12 @@ impl ImageRef {
         })
     }
 
+    /// The pixel size of the image at `source`, read from the file's header.
+    #[cfg(feature = "images")]
+    fn dimensions(source: &Path) -> Option<(u32, u32)> {
+        ImageFormat::dimensions(&crate::fs::read(source).ok()?)
+    }
+
     /// The widths a `srcset` for this image can offer: the configured ones
     /// below the source's own, read from the file's header rather than by
     /// decoding it. Empty when the site asks for no variants or the file is not
@@ -152,7 +160,7 @@ impl ImageRef {
         if !responsive.enabled {
             return Vec::new();
         }
-        let Ok((width, _)) = image::image_dimensions(source) else {
+        let Some((width, _)) = Self::dimensions(source) else {
             return Vec::new();
         };
         responsive.applicable(width)
@@ -187,7 +195,7 @@ impl ImageRef {
     /// browser needs to choose between it and the downscales.
     #[cfg(feature = "images")]
     fn source_candidate(&self, config: &Config) -> Option<Candidate> {
-        let (width, _) = image::image_dimensions(&self.source).ok()?;
+        let (width, _) = Self::dimensions(&self.source)?;
         Some(Candidate {
             url: self.url(config),
             width,

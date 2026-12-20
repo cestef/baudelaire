@@ -27,6 +27,7 @@ use super::confine::{Confine, Refused};
 use super::handler::Scripts;
 use super::module::{ModuleCx, Virtual};
 use super::{Ctx, Handler, PathExt, Phase, Produced};
+use crate::engine::layers::Layered;
 
 /// JavaScript entries: bundled when `bundle` is on, left to the verbatim copy
 /// otherwise. Runs in [`Phase::Bundle`], the last phase, so a bundle importing
@@ -55,7 +56,7 @@ impl Handler for Script {
         rel.with_extension("js")
     }
 
-    fn render(&self, file: &Path, _rel: &Path, _map: &AssetMap, ctx: &Ctx) -> Result<Produced> {
+    fn render(&self, file: &Layered, _map: &AssetMap, ctx: &Ctx) -> Result<Produced> {
         let bundler = ctx.bundler.expect("bundler present when bundling");
         bundler.bundle(file)
     }
@@ -160,8 +161,9 @@ impl Js {
     /// Bundle a single entry to its output code: one entry in, one file out,
     /// since the pipeline has nowhere to write the extra chunks code splitting
     /// would produce.
-    pub(super) fn bundle(&self, entry: &Path) -> Result<Produced> {
-        let import = fs::plain(fs::canonical(entry));
+    pub(super) fn bundle(&self, entry: &Layered) -> Result<Produced> {
+        let entry = entry.display();
+        let import = fs::plain(fs::canonical(&entry));
         let options = BundlerOptions {
             input: Some(vec![InputItem {
                 name: None,

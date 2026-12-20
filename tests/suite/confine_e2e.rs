@@ -183,3 +183,20 @@ fn a_stylesheet_still_uses_its_partials() {
 
     assert!(site.output("assets/style.css").contains("#123456"));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_theme_asset_linking_out_of_the_theme_is_not_read() {
+    let (site, outside) = site();
+    std::fs::write(outside.path().join("img.png"), "SECRET-1234").expect("write");
+    std::fs::create_dir_all(site.path("themes/evil/assets")).expect("mkdir");
+    std::os::unix::fs::symlink(
+        outside.path().join("img.png"),
+        site.path("themes/evil/assets/x.png"),
+    )
+    .expect("link");
+
+    site.stats();
+
+    assert!(!site.exists("public/assets/x.png"));
+}

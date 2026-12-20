@@ -12,7 +12,6 @@ use parcel_sourcemap::SourceMap;
 
 use crate::config::{Config, SourceMaps, TargetConfig};
 use crate::error::{AssetError, Result};
-use crate::fs;
 use crate::render::{AssetMap, Tail};
 
 #[cfg(feature = "sass")]
@@ -49,8 +48,8 @@ impl Handler for Stylesheet {
         Self::order(files, ctx)
     }
 
-    fn render(&self, file: &Path, rel: &Path, map: &AssetMap, ctx: &Ctx) -> Result<Produced> {
-        Self::transform(file, rel, map, ctx)
+    fn render(&self, file: &Layered, map: &AssetMap, ctx: &Ctx) -> Result<Produced> {
+        Self::transform(file, map, ctx)
     }
 }
 
@@ -97,46 +96,49 @@ impl Stylesheet {
     /// The CSS text of a claimed file: compiled when it is a Sass source, read
     /// as it lies when it is already a stylesheet.
     #[cfg(feature = "sass")]
-    fn source(file: &Path, ctx: &Ctx) -> Result<String> {
-        if Sass::claims(file) {
+    fn source(file: &Layered, ctx: &Ctx) -> Result<String> {
+        if Sass::claims(&file.rel) {
+            let path = file.display();
             ctx.compiled
-                .get(file, || Sass::compile(file, ctx))
+                .get(&path, || Sass::compile(&path, ctx))
                 .map(|text| text.to_string())
         } else {
-            fs::read_to_string(file)
+            Ok(file.root.read_to_string(&file.rel)?)
         }
     }
 
     #[cfg(not(feature = "sass"))]
-    fn source(file: &Path, _ctx: &Ctx) -> Result<String> {
-        fs::read_to_string(file)
+    fn source(file: &Layered, _ctx: &Ctx) -> Result<String> {
+        Ok(file.root.read_to_string(&file.rel)?)
     }
 
     /// Compile the sheet down to the site's browsers, minify it when enabled,
     /// and rewrite its references so it still points at its assets after they
     /// are content-hashed.
-    fn transform(file: &Path, rel: &Path, map: &AssetMap, ctx: &Ctx) -> Result<Produced> {
+    fn transform(file: &Layered, map: &AssetMap, ctx: &Ctx) -> Result<Produced> {
+        let rel = file.rel.as_path();
+        let path = file.display();
         let assets = &ctx.config.assets;
         let wanted = assets.sourcemap.styles.wanted();
         let targets = Targets::from(Browsers::from(&assets.targets));
         let compile = assets.minify.css() || assets.targets.any();
         let preprocessed = rel != Self::served(rel);
         if !compile && !assets.fingerprint && !wanted && !preprocessed {
-            return Ok(Produced::bytes(fs::read(file)?));
+            return Ok(Produced::bytes(file.root.read(rel)?));
         }
         let code = Self::source(file, ctx)?;
         if !compile && !assets.fingerprint && !wanted {
             return Ok(Produced::bytes(code.into_bytes()));
         }
         let mut sheet = StyleSheet::parse(&code, ParserOptions::default())
-            .map_err(|e| AssetError::css(file.display(), e))?;
+            .map_err(|e| AssetError::css(path.display(), e))?;
         if compile {
             sheet
                 .minify(MinifyOptions {
                     targets,
                     ..MinifyOptions::default()
                 })
-                .map_err(|e| AssetError::css(file.display(), e))?;
+                .map_err(|e| AssetError::css(path.display(), e))?;
         }
         let mut sm = wanted.then(|| {
             let mut sm = SourceMap::new("/");
@@ -153,7 +155,7 @@ impl Stylesheet {
                 targets,
                 ..PrinterOptions::default()
             })
-            .map_err(|e| AssetError::css(file.display(), e))?;
+            .map_err(|e| AssetError::css(path.display(), e))?;
         let mut out = printed.code;
         for dep in printed.dependencies.into_iter().flatten() {
             let (placeholder, url) = match dep {
@@ -166,7 +168,7 @@ impl Stylesheet {
         let map = match sm.as_mut() {
             Some(sm) => Some(
                 sm.to_json(None)
-                    .map_err(|e| AssetError::css(file.display(), e))?
+                    .map_err(|e| AssetError::css(path.display(), e))?
                     .into_bytes(),
             ),
             None => None,
@@ -279,7 +281,7 @@ impl Stylesheet {
     /// `transform`.
     fn deps(file: &Layered, ctx: &Ctx) -> Vec<String> {
         let rel = file.rel.as_path();
-        let Ok(code) = Self::source(&file.path, ctx) else {
+        let Ok(code) = Self::source(file, ctx) else {
             return Vec::new();
         };
         let Ok(sheet) = StyleSheet::parse(&code, ParserOptions::default()) else {

@@ -18,10 +18,17 @@ pub(super) struct Layered {
     /// Path relative to whichever root this file came from: its identity in the
     /// output, the asset map, and every URL derived from it.
     pub rel: PathBuf,
-    /// Where to read it.
-    pub path: PathBuf,
     /// The layer's root, so a reader goes through the handle the walk used.
     pub root: Arc<fs::Root>,
+}
+
+impl Layered {
+    /// Where the file is, for a compiler that takes a path and for diagnostics:
+    /// never to open, which is the root's job.
+    #[cfg(any(feature = "css", feature = "js"))]
+    pub(super) fn display(&self) -> PathBuf {
+        self.root.display(&self.rel)
+    }
 }
 
 /// An ordered stack of source directories, later ones overriding earlier, each
@@ -110,9 +117,8 @@ impl Layers {
                 continue;
             };
             for rel in root.beneath().files()? {
-                let path = root.display(&rel);
                 let root = Arc::clone(root);
-                found.insert(rel.clone(), Layered { rel, path, root });
+                found.insert(rel.clone(), Layered { rel, root });
             }
         }
         Ok(found.into_values().collect())
@@ -149,7 +155,7 @@ mod tests {
             .expect("files");
         let by_rel: BTreeMap<_, _> = files
             .iter()
-            .map(|f| (f.rel.to_string_lossy().into_owned(), f.path.clone()))
+            .map(|f| (f.rel.to_string_lossy().into_owned(), f.root.display(&f.rel)))
             .collect();
 
         assert_eq!(by_rel.len(), 4, "{by_rel:?}");
@@ -157,6 +163,25 @@ mod tests {
         assert_eq!(by_rel["deep/x.css"], theme.join("assets/deep/x.css"));
         assert_eq!(by_rel["shared.css"], project.join("shared.css"));
         assert_eq!(by_rel["b.css"], project.join("b.css"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_replaced_by_a_link_out_after_the_walk_is_not_read() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let project = tmp.path().join("project");
+        tree(&project, &["a.png"]);
+        std::fs::write(tmp.path().join("secret"), "SECRET").expect("write");
+        let files = Layers::new(None, &project)
+            .expect("layers")
+            .files()
+            .expect("files");
+        std::fs::remove_file(project.join("a.png")).expect("remove");
+        std::os::unix::fs::symlink(tmp.path().join("secret"), project.join("a.png")).expect("link");
+
+        let read = files[0].root.read(&files[0].rel);
+
+        assert!(read.is_err_and(|error| error.escaped()));
     }
 
     #[test]

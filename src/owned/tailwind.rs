@@ -18,10 +18,7 @@ impl TailwindSheet {
     pub(super) fn text(config: &Config) -> Result<String> {
         let tailwind = &config.assets.tailwind;
         let mut utilities = match &tailwind.config {
-            Some(path) => {
-                let path = config.root.join(path);
-                Utilities::from_file(&path).map_err(|e| AssetError::tailwind(path.display(), e))?
-            }
+            Some(path) => Self::utilities(config, path)?,
             None => Utilities::default(),
         };
         if !tailwind.preflight {
@@ -32,6 +29,22 @@ impl TailwindSheet {
             sources.iter().map(String::as_str),
             &utilities,
         ))
+    }
+
+    /// The utility config at `path`, relative to the project root and read
+    /// through it.
+    fn utilities(config: &Config, path: &Path) -> Result<Utilities> {
+        let root = fs::Root::open(&config.root)?;
+        let shown = root.display(path);
+        let text = root.read_to_string(path).map_err(|why| {
+            AssetError::tailwind(
+                shown.display(),
+                encre_css::Error::ConfigFileNotFound(shown.clone(), why.into_source()),
+            )
+        })?;
+        toml::from_str(&text).map_err(|why| {
+            AssetError::tailwind(shown.display(), encre_css::Error::from(why)).into()
+        })
     }
 
     /// The text every scanned file holds, skipping the ones that are not UTF-8

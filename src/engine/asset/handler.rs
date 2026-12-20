@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use crate::config::{Config, SourceMaps};
 use crate::error::Result;
-use crate::fs;
 use crate::graph::AssetName;
 use crate::render::AssetMap;
 
@@ -254,14 +253,14 @@ pub(super) trait Handler: Sync {
         rel.to_path_buf()
     }
 
-    /// Transform `file` (relative path `rel`) into what is written to `dist`.
+    /// Transform `file` into what is written to `dist`.
     /// `map` holds the served names of every asset processed so far.
-    fn render(&self, file: &Path, rel: &Path, map: &AssetMap, ctx: &Ctx) -> Result<Produced>;
+    fn render(&self, file: &Layered, map: &AssetMap, ctx: &Ctx) -> Result<Produced>;
 
     /// Responsive width variants derived from `file`, beyond the primary
     /// [`render`](Handler::render) output: the raster handler's downscaled
     /// copies. Default: none.
-    fn variants(&self, _file: &Path, _rel: &Path, _ctx: &Ctx) -> Result<Vec<Variant>> {
+    fn variants(&self, _file: &Layered, _ctx: &Ctx) -> Result<Vec<Variant>> {
         Ok(Vec::new())
     }
 }
@@ -325,8 +324,8 @@ impl Handler for Verbatim {
         true
     }
 
-    fn render(&self, file: &Path, _rel: &Path, _map: &AssetMap, _ctx: &Ctx) -> Result<Produced> {
-        Ok(Produced::bytes(fs::read(file)?))
+    fn render(&self, file: &Layered, _map: &AssetMap, _ctx: &Ctx) -> Result<Produced> {
+        Ok(Produced::bytes(file.root.read(&file.rel)?))
     }
 }
 

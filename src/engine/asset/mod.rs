@@ -219,7 +219,7 @@ impl<'a> Assets<'a> {
         for file in sources {
             let idx = handlers
                 .iter()
-                .position(|h| h.claims(&file.path, self.config))
+                .position(|h| h.claims(&file.rel, self.config))
                 .expect("Verbatim claims every file");
             buckets[idx].push(file);
         }
@@ -409,15 +409,10 @@ impl<'a> Assets<'a> {
         ctx: &Ctx,
         map: &AssetMap,
     ) -> Result<Render> {
-        let Layered {
-            rel,
-            path: file,
-            root,
-        } = source;
-        let rel = rel.clone();
+        let rel = source.rel.clone();
         let served = handler.rename(&rel);
         let key = if handler.pure() {
-            Some(self.memo.key(&root.read(&rel)?, &rel))
+            Some(self.memo.key(&source.root.read(&rel)?, &rel))
         } else {
             None
         };
@@ -430,8 +425,8 @@ impl<'a> Assets<'a> {
                 variants,
             });
         }
-        let Produced { bytes, map } = handler.render(file, &rel, map, ctx)?;
-        let variants = handler.variants(file, &rel, ctx)?;
+        let Produced { bytes, map } = handler.render(source, map, ctx)?;
+        let variants = handler.variants(source, ctx)?;
         if let Some(key) = &key {
             self.memo.put(key, bytes.as_deref(), &variants);
         }

@@ -146,13 +146,14 @@ impl<'a> Images<'a> {
                 .collect();
             return Ok((primary, cut));
         }
-        let primary = Raster::tightened(source, &image.source, &self.settings.optimize)?;
         let cut = Raster::downscaled(
+            &source,
             &image.source,
             &image.widths,
             &self.settings.responsive,
             &self.settings.optimize,
         )?;
+        let primary = Raster::tightened(source, &image.source, &self.settings.optimize)?;
         self.memo.put(
             &key,
             Some(&primary),
