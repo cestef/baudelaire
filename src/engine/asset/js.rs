@@ -22,7 +22,7 @@ use crate::error::{AssetError, Result};
 use crate::fs;
 use crate::render::AssetMap;
 
-use super::confine::Confine;
+use super::confine::{Confine, Refused};
 use super::handler::Scripts;
 use super::module::{ModuleCx, Virtual};
 use super::{Ctx, Handler, PathExt, Phase, Produced};
@@ -60,11 +60,17 @@ impl Handler for Script {
     }
 }
 
-/// Refuses a module that resolved outside the project, after the [`Virtual`]
-/// modules have answered for theirs: oxc's resolver takes an absolute or
-/// `../` specifier as written, so a theme's script could otherwise inline any
-/// file of the build machine.
-impl Plugin for Confine {
+/// Refuses a module the build may not read, after the [`Virtual`] modules have
+/// answered for theirs: oxc's resolver takes an absolute or `../` specifier as
+/// written, so a theme's script could otherwise inline any file of the build
+/// machine.
+#[derive(Debug)]
+struct Gate {
+    confine: Arc<Confine>,
+    refused: Refused,
+}
+
+impl Plugin for Gate {
     fn name(&self) -> Cow<'static, str> {
         "baudelaire:confine".into()
     }
@@ -74,9 +80,11 @@ impl Plugin for Confine {
         _ctx: SharedLoadPluginContext,
         args: &HookLoadArgs<'_>,
     ) -> impl Future<Output = HookLoadReturn> + Send {
-        let refused = self
-            .outside(Path::new(args.id))
-            .then(|| AssetError::outside(args.id));
+        let path = Path::new(args.id);
+        let refused = (!self.confine.is_file(path, &self.refused)).then(|| {
+            self.refused.note(path);
+            AssetError::outside(args.id)
+        });
         async move { refused.map_or(Ok(None), |e| Err(e.into())) }
     }
 
@@ -97,7 +105,7 @@ pub(super) struct Js {
     /// its own discovery, which walks up from each module as `tsc` does.
     tsconfig: Option<TsConfig>,
     plugins: Vec<Arc<dyn Pluginable>>,
-    confine: Arc<Confine>,
+    gate: Arc<Gate>,
 }
 
 impl Js {
@@ -105,8 +113,11 @@ impl Js {
     /// asset map is complete, so `baudelaire:assets` resolves every asset.
     /// Fallible because the runtime spawns threads, which a constrained
     /// container refuses.
-    pub(super) fn new(cx: &ModuleCx, confine: Confine) -> Result<Self> {
-        let confine = Arc::new(confine);
+    pub(super) fn new(cx: &ModuleCx, confine: Arc<Confine>) -> Result<Self> {
+        let gate = Arc::new(Gate {
+            confine,
+            refused: Refused::default(),
+        });
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -124,8 +135,8 @@ impl Js {
                 .as_deref()
                 .map(|path| Self::tsconfig(&cx.config.root, path))
                 .transpose()?,
-            plugins: vec![Arc::new(Virtual::new(cx)), Arc::clone(&confine) as _],
-            confine,
+            plugins: vec![Arc::new(Virtual::new(cx)), Arc::clone(&gate) as _],
+            gate,
         })
     }
 
@@ -163,7 +174,7 @@ impl Js {
             .build()
             .map_err(|e| AssetError::js(entry.display(), e))?;
         let output = self.runtime.block_on(bundler.generate()).map_err(|e| {
-            self.confine.refused().map_or_else(
+            self.gate.refused.take().map_or_else(
                 || AssetError::js(entry.display(), e),
                 |path| AssetError::outside(path.display()),
             )

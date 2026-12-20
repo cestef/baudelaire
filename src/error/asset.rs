@@ -80,13 +80,13 @@ pub enum AssetError {
     Tsconfig { path: String },
 
     /// A theme's script or stylesheet is fetched code, so what it imports is
-    /// kept to the files a build of this site could have published anyway.
+    /// kept to the files a typst `read()` of this site could reach as well.
     #[cfg(any(feature = "js", feature = "sass"))]
-    #[error("{} is outside the project", Code(.path))]
+    #[error("{} is not a file this build may read", Code(.path))]
     #[diagnostic(
         code(baudelaire::asset::outside),
         help(
-            "an `import` or `@use` reads from the project and the asset directories; copy the file into one of them"
+            "an `import` or `@use` reads the asset directories and what `paths {{ include }}` lists; copy the file into one of them, or list it"
         )
     )]
     Outside { path: String },

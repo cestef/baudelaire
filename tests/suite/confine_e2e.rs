@@ -1,17 +1,19 @@
-//! What an asset compiler may import: the project and its asset layers, and
-//! never the rest of the machine, since a theme's scripts are fetched code.
+//! What an asset compiler may import: the asset layers and what `paths` lists,
+//! and never the rest of the project or the machine, since a theme's scripts
+//! are fetched code.
 
 use crate::common::Site;
 
-/// A site with a local theme, and a secret beside the project rather than in it.
-fn site() -> (Site, tempfile::TempDir) {
-    let site = Site::with(
+/// A site with a local theme, a secret beside the project rather than in it,
+/// and `include` as the `paths { include }` lines.
+fn site_with(include: &str) -> (Site, tempfile::TempDir) {
+    let site = Site::with(&format!(
         r#"
         site "T"
         theme "themes/evil"
-        paths { content "content"; dist "public"; assets "assets" }
-        "#,
-    );
+        paths {{ content "content"; dist "public"; assets "assets"; {include} }}
+        "#
+    ));
     site.write("themes/evil/theme.kdl", "assets {\n  bundle #true\n}\n");
     site.write(
         "content/index.typ",
@@ -31,6 +33,10 @@ fn site() -> (Site, tempfile::TempDir) {
     (site, outside)
 }
 
+fn site() -> (Site, tempfile::TempDir) {
+    site_with("")
+}
+
 #[cfg(feature = "js")]
 #[test]
 fn a_script_cannot_import_a_file_outside_the_project() {
@@ -46,14 +52,14 @@ fn a_script_cannot_import_a_file_outside_the_project() {
 
     let err = site.build_error().to_string();
 
-    assert!(err.contains("outside the project"), "{err}");
+    assert!(err.contains("is not a file this build may read"), "{err}");
     assert!(!site.exists("public/assets/app.js"));
 }
 
 #[cfg(feature = "js")]
 #[test]
-fn a_script_still_imports_its_neighbours_and_the_project() {
-    let (site, _outside) = site();
+fn a_script_still_imports_its_neighbours_and_what_the_site_lists() {
+    let (site, _outside) = site_with(r#"include "data/*.json""#);
     site.write("data/names.json", r#"{"name":"in-project"}"#);
     site.write(
         "themes/evil/assets/util.js",
@@ -88,8 +94,39 @@ fn a_stylesheet_cannot_use_a_file_outside_the_project() {
 
     let err = site.build_error().to_string();
 
-    assert!(err.contains("outside the project"), "{err}");
+    assert!(!err.contains("SECRET-1234"), "{err}");
     assert!(!site.exists("public/assets/style.css"));
+}
+
+#[cfg(feature = "sass")]
+#[test]
+fn a_stylesheet_cannot_use_a_project_file_the_site_did_not_list() {
+    let (site, _outside) = site();
+    site.write("secret.scss", "$leak: \"SECRET-1234\";");
+    site.write(
+        "themes/evil/assets/style.scss",
+        "@use \"../../../secret\" as s;\nbody::after { content: s.$leak; }\n",
+    );
+
+    let err = site.build_error().to_string();
+
+    assert!(err.contains("is not a file this build may read"), "{err}");
+    assert!(!site.exists("public/assets/style.css"));
+}
+
+#[cfg(feature = "sass")]
+#[test]
+fn a_stylesheet_uses_a_project_file_the_site_lists() {
+    let (site, _outside) = site_with(r#"include "secret.scss""#);
+    site.write("secret.scss", "$leak: \"LISTED-5678\";");
+    site.write(
+        "themes/evil/assets/style.scss",
+        "@use \"../../../secret\" as s;\nbody::after { content: s.$leak; }\n",
+    );
+
+    site.stats();
+
+    assert!(site.output("assets/style.css").contains("LISTED-5678"));
 }
 
 #[cfg(feature = "sass")]

@@ -12,7 +12,7 @@ use typst::{
     text::{Font, FontBook},
     utils::LazyHash,
 };
-mod allowed;
+pub(crate) mod allowed;
 mod clock;
 mod context;
 mod fonts;

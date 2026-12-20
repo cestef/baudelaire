@@ -24,56 +24,78 @@ pub(super) struct Layered {
     pub root: Arc<fs::Root>,
 }
 
-/// An ordered stack of source directories, later ones overriding earlier.
-pub(super) struct Layers(Vec<Layer>);
+/// An ordered stack of source directories, later ones overriding earlier, each
+/// opened once so every reader goes through the handle the walk used.
+pub(super) struct Layers {
+    layers: Vec<Layer>,
+    #[cfg(any(feature = "js", feature = "sass"))]
+    theme: Option<Arc<fs::Root>>,
+}
 
-/// One directory of the stack.
-enum Layer {
-    Project(PathBuf),
-    Theme(Part),
+/// One directory of the stack: where it is, and its root when it is there.
+struct Layer {
+    #[cfg(feature = "sass")]
+    display: PathBuf,
+    root: Option<Arc<fs::Root>>,
 }
 
 impl Layer {
-    #[cfg(any(feature = "js", feature = "sass"))]
-    fn path(&self) -> PathBuf {
-        match self {
-            Self::Project(dir) => dir.clone(),
-            Self::Theme(part) => part.path(),
-        }
+    /// A directory of the project: absent is not an error.
+    fn project(dir: &Path) -> Result<Self> {
+        let root = match fs::Root::open(dir) {
+            Ok(root) => Some(Arc::new(root)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Self {
+            #[cfg(feature = "sass")]
+            display: dir.to_path_buf(),
+            root,
+        })
     }
 
-    /// The directory as a root, or `None` when it is not there.
-    fn open(&self) -> Result<Option<fs::Root>> {
-        match self {
-            Self::Project(dir) => match fs::Root::open(dir) {
-                Ok(root) => Ok(Some(root)),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(error.into()),
-            },
-            Self::Theme(part) => part.open(),
-        }
+    /// A theme's directory: absent, or a link leading out of the theme, is not
+    /// an error.
+    fn theme(part: &Part) -> Result<Self> {
+        Ok(Self {
+            #[cfg(feature = "sass")]
+            display: part.path(),
+            root: part.open()?.map(Arc::new),
+        })
     }
 }
 
 impl Layers {
     /// A theme's directory (when there is one) beneath the project's, so the
     /// project's file at a given relative path always wins.
-    pub(super) fn new(theme: Option<Part>, project: &Path) -> Self {
-        Self(
-            theme
-                .map(Layer::Theme)
+    pub(super) fn new(theme: Option<&Part>, project: &Path) -> Result<Self> {
+        let theme = theme.map(Layer::theme).transpose()?;
+        Ok(Self {
+            #[cfg(any(feature = "js", feature = "sass"))]
+            theme: theme.as_ref().and_then(|layer| layer.root.clone()),
+            layers: theme
                 .into_iter()
-                .chain([Layer::Project(project.to_path_buf())])
+                .chain([Layer::project(project)?])
                 .collect(),
-        )
+        })
     }
 
     /// The stack as a search path, the strongest root first, which is the
     /// reverse of the stack's own order: the Sass compiler resolves a `@use` by
     /// searching directories rather than by overwriting.
-    #[cfg(any(feature = "js", feature = "sass"))]
+    #[cfg(feature = "sass")]
     pub(super) fn search(&self) -> Vec<PathBuf> {
-        self.0.iter().rev().map(Layer::path).collect()
+        self.layers
+            .iter()
+            .rev()
+            .map(|layer| layer.display.clone())
+            .collect()
+    }
+
+    /// The theme's directory, when the stack has one and it is there.
+    #[cfg(any(feature = "js", feature = "sass"))]
+    pub(super) fn theme(&self) -> Option<Arc<fs::Root>> {
+        self.theme.clone()
     }
 
     /// Every file across the stack, keyed by relative path, ordered by that
@@ -83,14 +105,13 @@ impl Layers {
     /// are optional, and a site with neither simply has no files here.
     pub(super) fn files(&self) -> Result<Vec<Layered>> {
         let mut found: BTreeMap<PathBuf, Layered> = BTreeMap::new();
-        for layer in &self.0 {
-            let Some(root) = layer.open()? else {
+        for layer in &self.layers {
+            let Some(root) = &layer.root else {
                 continue;
             };
-            let root = Arc::new(root);
             for rel in root.beneath().files()? {
                 let path = root.display(&rel);
-                let root = Arc::clone(&root);
+                let root = Arc::clone(root);
                 found.insert(rel.clone(), Layered { rel, path, root });
             }
         }
@@ -122,7 +143,10 @@ mod tests {
         tree(&project, &["shared.css", "b.css"]);
         let part = Part::new(Arc::new(fs::Root::open(&theme).expect("open")), "assets");
 
-        let files = Layers::new(Some(part), &project).files().expect("files");
+        let files = Layers::new(Some(&part), &project)
+            .expect("layers")
+            .files()
+            .expect("files");
         let by_rel: BTreeMap<_, _> = files
             .iter()
             .map(|f| (f.rel.to_string_lossy().into_owned(), f.path.clone()))
@@ -141,7 +165,10 @@ mod tests {
         let project = tmp.path().join("project");
         tree(&project, &["a.css"]);
 
-        let files = Layers::new(None, &project).files().expect("files");
+        let files = Layers::new(None, &project)
+            .expect("layers")
+            .files()
+            .expect("files");
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].rel, Path::new("a.css"));
     }
@@ -150,7 +177,7 @@ mod tests {
     fn missing_directories_are_not_errors() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let part = Part::new(Arc::new(fs::Root::open(tmp.path()).expect("open")), "nope");
-        let layers = Layers::new(Some(part), &tmp.path().join("gone"));
+        let layers = Layers::new(Some(&part), &tmp.path().join("gone")).expect("layers");
         assert!(layers.files().expect("files").is_empty());
     }
 }

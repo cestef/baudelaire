@@ -37,7 +37,7 @@ impl Static {
     /// A copy into `dist`, which is created when it is not there yet.
     pub fn new(config: &Config, theme: Option<&Theme>) -> Result<Self> {
         Ok(Self {
-            sources: Layers::new(theme.map(Theme::statics), &config.paths.r#static),
+            sources: Layers::new(theme.map(Theme::statics).as_ref(), &config.paths.r#static)?,
             dist: Root::create(&config.paths.dist)?,
             assets: (
                 PathBuf::from(config.asset_name()),
@@ -192,7 +192,7 @@ mod tests {
         src.write("CNAME", b"a.example.com").unwrap();
         src.copy("CNAME", &dst, "CNAME").unwrap();
         let seed = Static {
-            sources: crate::engine::layers::Layers::new(None, tmp.path()),
+            sources: crate::engine::layers::Layers::new(None, tmp.path()).unwrap(),
             dist: Root::open(tmp.path().join("out")).unwrap(),
             assets: ("assets".into(), ".assets.staging".into()),
         };

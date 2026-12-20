@@ -8,7 +8,7 @@ use typst::ecow::eco_format;
 use typst::syntax::FileId;
 use wax::{Glob, Program};
 
-use crate::config::{Config, Scratch, SourceConfig};
+use crate::config::{Config, Scratch, Slashed, SourceConfig};
 use crate::error::Result;
 use crate::fs::Walk;
 use crate::theme::Theme;
@@ -21,6 +21,7 @@ use crate::world::module::Sources;
 /// leads elsewhere in the project is the author's own, so what it names is
 /// admitted too; those are found when a path misses the list, so a link made
 /// after the build began is seen.
+#[derive(Debug)]
 pub(crate) struct Allowed {
     root: PathBuf,
     roots: Vec<PathBuf>,
@@ -73,7 +74,12 @@ impl Allowed {
     /// Whether the project file `id` names may be read, or the refusal that
     /// names it and the key that would admit it.
     pub(crate) fn admit(&self, id: FileId) -> FileResult<()> {
-        let path = Path::new(id.vpath().get_without_slash());
+        self.permit(Path::new(id.vpath().get_without_slash()))
+    }
+
+    /// [`admit`](Self::admit) for a path relative to the project root, for a
+    /// reader that has no file id.
+    pub(crate) fn permit(&self, path: &Path) -> FileResult<()> {
         if self.listed(path) || self.reaches(path) {
             return Ok(());
         }
@@ -82,8 +88,8 @@ impl Allowed {
             return Ok(());
         }
         Err(FileError::Other(Some(eco_format!(
-            "`{}` is not a file this build may read: list it in `paths {{ include }}`",
-            id.vpath().get_with_slash()
+            "`/{}` is not a file this build may read: list it in `paths {{ include }}`",
+            Slashed(path)
         ))))
     }
 

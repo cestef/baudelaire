@@ -1,46 +1,178 @@
-//! The directories an asset compiler may read an import from: the project and
-//! every asset layer, the theme's included even where it lives outside.
+//! What an asset compiler may read: the theme's assets through the theme's root,
+//! and the project through the same list a typst `read()` is held to.
 
-use std::path::{Path, PathBuf};
+#[cfg(feature = "sass")]
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use parking_lot::Mutex;
 
 use crate::config::Config;
-use crate::fs;
+#[cfg(feature = "sass")]
+use crate::error::AssetError;
+use crate::error::Result;
+use crate::fs::{self, Root};
+use crate::theme::Theme;
+use crate::world::allowed::Allowed;
 
-/// The canonical roots an import must resolve under, and the last path it
-/// refused, which a compiler that swallows a hook's message is asked for.
-#[derive(Debug, Default)]
-pub(super) struct Confine {
-    roots: Vec<PathBuf>,
-    refused: Mutex<Option<PathBuf>>,
+/// A directory a compiler reads through, and the names its paths may be spelled
+/// under: the resolver hands back a real path where a stylesheet wrote a link.
+#[derive(Debug)]
+struct Anchor {
+    root: Arc<Root>,
+    names: Vec<PathBuf>,
 }
 
-impl Confine {
-    pub(super) fn new(config: &Config, layers: &[PathBuf]) -> Self {
-        Self {
-            roots: std::iter::once(&config.root)
-                .chain(layers)
-                .filter_map(|root| fs::canonicalize(root).ok())
-                .collect(),
-            refused: Mutex::default(),
-        }
+impl Anchor {
+    fn new(root: Arc<Root>) -> Self {
+        let mut names: Vec<PathBuf> = [
+            Confine::lexical(root.path()),
+            Some(fs::plain(fs::canonical(root.path()))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        names.dedup();
+        Self { root, names }
     }
 
-    /// Whether `path` names an existing file or directory outside every root,
-    /// recording it if so. A path naming nothing is not outside: the compiler
-    /// reports it missing.
-    pub(super) fn outside(&self, path: &Path) -> bool {
-        let outside = fs::canonicalize(path)
-            .is_ok_and(|real| !self.roots.iter().any(|root| real.starts_with(root)));
-        if outside {
-            *self.refused.lock() = Some(path.to_path_buf());
-        }
-        outside
+    /// `path` relative to this directory, when it lies under it.
+    fn within(&self, path: &Path) -> Option<PathBuf> {
+        self.names
+            .iter()
+            .find_map(|name| path.strip_prefix(name).ok())
+            .map(Path::to_path_buf)
+    }
+}
+
+/// Where a path a compiler asked for leads.
+pub(super) enum Place<'a> {
+    /// A file the build may read, and the root and relative path to read it by.
+    Open(&'a Root, PathBuf),
+    /// A project path the site did not list.
+    Unlisted(PathBuf),
+    /// Neither the theme's assets nor the project.
+    Outside,
+}
+
+/// The last path a compiler was refused, which one that swallows a hook's
+/// message is asked for afterwards.
+#[derive(Debug, Default)]
+pub(super) struct Refused(Mutex<Option<PathBuf>>);
+
+impl Refused {
+    pub(super) fn note(&self, path: &Path) {
+        *self.0.lock() = Some(path.to_path_buf());
     }
 
     /// The path refused since the last call, if any.
-    pub(super) fn refused(&self) -> Option<PathBuf> {
-        self.refused.lock().take()
+    pub(super) fn take(&self) -> Option<PathBuf> {
+        self.0.lock().take()
     }
 }
+
+/// The files an import may name: the theme's assets, read through the theme's
+/// root, and the project paths [`Allowed`] admits, never the rest of the machine.
+#[derive(Debug)]
+pub(super) struct Confine {
+    theme: Option<Anchor>,
+    project: Anchor,
+    allowed: Allowed,
+}
+
+impl Confine {
+    pub(super) fn new(
+        config: &Config,
+        theme: Option<&Theme>,
+        assets: Option<Arc<Root>>,
+    ) -> Result<Self> {
+        let project = Arc::new(Root::open(&config.root)?);
+        let allowed = Allowed::new(config, &fs::canonical(&config.root), theme)?;
+        Ok(Self {
+            theme: assets.map(Anchor::new),
+            project: Anchor::new(project),
+            allowed,
+        })
+    }
+
+    /// `path` made absolute with its `.` and `..` folded in, without asking the
+    /// disk, or `None` when it cannot be made absolute.
+    fn lexical(path: &Path) -> Option<PathBuf> {
+        let mut folded = PathBuf::new();
+        for component in std::path::absolute(path).ok()?.components() {
+            match component {
+                Component::ParentDir => {
+                    folded.pop();
+                }
+                Component::CurDir => {}
+                other => folded.push(other),
+            }
+        }
+        Some(folded)
+    }
+
+    pub(super) fn place(&self, path: &Path) -> Place<'_> {
+        let Some(path) = Self::lexical(path) else {
+            return Place::Outside;
+        };
+        if let Some((anchor, rel)) = self
+            .theme
+            .as_ref()
+            .and_then(|anchor| anchor.within(&path).map(|rel| (anchor, rel)))
+        {
+            return Place::Open(&anchor.root, rel);
+        }
+        match self.project.within(&path) {
+            Some(rel) if self.allowed.permit(&rel).is_ok() => Place::Open(&self.project.root, rel),
+            Some(rel) => Place::Unlisted(rel),
+            None => Place::Outside,
+        }
+    }
+
+    /// Whether `path` is a file this build may read. A project file that exists
+    /// but is not listed is noted in `refused`, so the compiler's own "not found"
+    /// can say why.
+    pub(super) fn is_file(&self, path: &Path, refused: &Refused) -> bool {
+        match self.place(path) {
+            Place::Open(root, rel) => root.is_file(rel),
+            Place::Unlisted(rel) => {
+                if self.project.root.exists(rel) {
+                    refused.note(path);
+                }
+                false
+            }
+            Place::Outside => false,
+        }
+    }
+
+    #[cfg(feature = "sass")]
+    pub(super) fn is_dir(&self, path: &Path) -> bool {
+        matches!(self.place(path), Place::Open(root, rel) if root.is_dir(&rel))
+    }
+
+    /// `path` as one spelling for the file it names, when it is one this build
+    /// may read.
+    #[cfg(feature = "sass")]
+    pub(super) fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        match (self.place(path), Self::lexical(path)) {
+            (Place::Open(root, rel), Some(named)) if root.exists(&rel) => Ok(named),
+            _ => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+
+    /// The bytes of `path`, or the refusal, noted in `refused`.
+    #[cfg(feature = "sass")]
+    pub(super) fn read(&self, path: &Path, refused: &Refused) -> Result<Vec<u8>> {
+        match self.place(path) {
+            Place::Open(root, rel) => Ok(root.read(rel)?),
+            Place::Unlisted(_) | Place::Outside => {
+                refused.note(path);
+                Err(AssetError::outside(path.display()).into())
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "sass"))]
+mod tests;

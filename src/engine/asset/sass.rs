@@ -9,7 +9,7 @@ use grass::{Options, OutputStyle};
 use crate::config::Config;
 use crate::error::{AssetError, Result};
 
-use super::confine::Confine;
+use super::confine::{Confine, Refused};
 use super::{Ctx, PathExt};
 
 /// The Sass compiler over one file.
@@ -32,13 +32,16 @@ impl Sass {
     /// Compile `file` to CSS, always expanded: minification is lightningcss's,
     /// one pass later.
     pub(super) fn compile(file: &Path, ctx: &Ctx) -> Result<String> {
-        let confine = Confine::new(ctx.config, &ctx.roots);
+        let reads = Reads {
+            confine: ctx.confine,
+            refused: Refused::default(),
+        };
         let options = Options::default()
             .style(OutputStyle::Expanded)
             .load_paths(&ctx.roots)
-            .fs(&confine);
+            .fs(&reads);
         Ok(grass::from_path(file, &options).map_err(|e| {
-            confine.refused().map_or_else(
+            reads.refused.take().map_or_else(
                 || AssetError::sass(file.display(), e),
                 |path| AssetError::outside(path.display()),
             )
@@ -46,24 +49,32 @@ impl Sass {
     }
 }
 
-/// grass's own file system, where a stylesheet outside the project does not
-/// exist: grass takes an absolute or `../` `@use` as written, and panics on a
-/// read that fails, so the refusal is made where it looks for the file.
-impl grass::Fs for Confine {
+/// grass's own file system: every probe and read goes through the [`Confine`],
+/// since grass takes an absolute or `../` `@use` as written, and panics on a
+/// read that fails.
+#[derive(Debug)]
+struct Reads<'a> {
+    confine: &'a Confine,
+    refused: Refused,
+}
+
+impl grass::Fs for Reads<'_> {
     fn is_dir(&self, path: &Path) -> bool {
-        path.is_dir()
+        self.confine.is_dir(path)
     }
 
     fn is_file(&self, path: &Path) -> bool {
-        !self.outside(path) && path.is_file()
+        self.confine.is_file(path, &self.refused)
     }
 
     fn read(&self, path: &Path) -> std::io::Result<Vec<u8>> {
-        std::fs::read(path)
+        self.confine
+            .read(path, &self.refused)
+            .map_err(|why| std::io::Error::new(std::io::ErrorKind::PermissionDenied, why))
     }
 
     fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf> {
-        std::fs::canonicalize(path)
+        self.confine.canonicalize(path)
     }
 }
 

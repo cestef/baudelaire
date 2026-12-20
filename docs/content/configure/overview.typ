@@ -190,6 +190,10 @@ call the same functions, and typst cannot tell them apart. Without it, a theme
 you installed could `read("/.env")` and print the result into a page. A theme
 cannot widen the list: `paths` is a section only `config.kdl` may set.
 
+A stylesheet `@use` and a script `import` are held to the same list: they read
+the asset directories and the theme's assets, and a file elsewhere in the project
+needs a glob in `paths { include }`.
+
 The dev server watches the same globs, so a listed file reloads the page that
 reads it, and a file you forgot to list fails the build instead of silently not
 reloading.

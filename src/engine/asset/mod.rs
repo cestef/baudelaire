@@ -21,6 +21,8 @@ mod sourcemap;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+#[cfg(any(feature = "js", feature = "sass"))]
+use std::sync::Arc;
 
 use crate::config::{Config, Slashed};
 #[cfg(feature = "js")]
@@ -130,6 +132,9 @@ pub struct Assets<'a> {
     memo: Memo,
     /// URL prefix the assets are served under, e.g. `/assets`.
     prefix: String,
+    /// What a stylesheet or a script may import.
+    #[cfg(any(feature = "js", feature = "sass"))]
+    confine: Arc<Confine>,
 }
 
 impl<'a> Assets<'a> {
@@ -137,16 +142,19 @@ impl<'a> Assets<'a> {
         config: &'a Config,
         theme: Option<&Theme>,
         #[cfg(feature = "js")] js: JsCtx<'a>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self> {
+        let sources = Layers::new(theme.map(Theme::assets).as_ref(), &config.paths.assets)?;
+        Ok(Self {
             config,
             #[cfg(feature = "js")]
             js,
-            sources: Layers::new(theme.map(Theme::assets), &config.paths.assets),
+            #[cfg(any(feature = "js", feature = "sass"))]
+            confine: Arc::new(Confine::new(config, theme, sources.theme())?),
+            sources,
             dst: config.asset_staging(),
             memo: Memo::new(config),
             prefix: config.asset_prefix(),
-        }
+        })
     }
 
     /// Move the staged tree into its served place, replacing whatever the
@@ -234,7 +242,7 @@ impl<'a> Assets<'a> {
                         context: self.js.context,
                         sections: self.js.sections,
                     };
-                    Js::new(&cx, Confine::new(self.config, &self.sources.search()))?
+                    Js::new(&cx, Arc::clone(&self.confine))?
                 };
                 let ctx = Ctx {
                     bundler: Some(&js),
@@ -320,6 +328,8 @@ impl<'a> Assets<'a> {
             compiled: Compiled::default(),
             #[cfg(feature = "sass")]
             roots: self.sources.search(),
+            #[cfg(feature = "sass")]
+            confine: &self.confine,
             #[cfg(feature = "js")]
             bundler: None,
         }

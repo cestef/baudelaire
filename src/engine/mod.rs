@@ -181,7 +181,7 @@ impl Engine {
             self.theme.as_ref(),
             #[cfg(feature = "js")]
             modules.ctx(&planned.pages),
-        );
+        )?;
         let mut processed = Self::processed(&assets, ui)?;
         let pass = Pass::new(
             self,

@@ -1,5 +1,4 @@
 use std::io;
-#[cfg(any(feature = "js", feature = "sass"))]
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -20,7 +19,6 @@ impl Part {
     }
 
     /// Where the directory is, for a search path, never to open.
-    #[cfg(any(feature = "js", feature = "sass"))]
     pub fn path(&self) -> PathBuf {
         self.root.display(self.name)
     }

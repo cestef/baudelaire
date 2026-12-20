@@ -15,6 +15,8 @@ use crate::render::AssetMap;
 
 use crate::engine::layers::Layered;
 
+#[cfg(feature = "sass")]
+use super::confine::Confine;
 #[cfg(feature = "css")]
 use super::css::Stylesheet;
 #[cfg(feature = "images")]
@@ -136,6 +138,8 @@ pub(super) struct Ctx<'a> {
     /// importing sheet.
     #[cfg(feature = "sass")]
     pub roots: Vec<PathBuf>,
+    #[cfg(feature = "sass")]
+    pub confine: &'a Confine,
     #[cfg(feature = "js")]
     pub bundler: Option<&'a Js>,
 }
