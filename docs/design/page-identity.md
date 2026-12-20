@@ -1,8 +1,10 @@
 # Page identity: separating what a page *is* from where it *sits*
 
+Status: accepted. Phase 1 is being built; phases 2 and 3 are designed, not scheduled.
+
 ## The problem
 
-Baudelaire currently expresses three different questions with two overlapping answers.
+Three questions, two overlapping answers:
 
 | Question | Today's answer | Stable under rename? |
 |---|---|---|
@@ -11,268 +13,227 @@ Baudelaire currently expresses three different questions with two overlapping an
 | Where does it sit? (position) | source path, permalink, `PageId` | No, by design |
 
 `content/page.rs` calls `PageId` a "stable identifier for a page within the site". It is
-stable across *languages* (that is what it was built for: translation matching pairs
-`about.typ` with `about.de.typ` because both key to `pages/about`). It is not stable
-across time. Rename the file, or set a `slug` in frontmatter, and the page's identity
-silently becomes a different page's identity.
+stable across *languages* (translation matching pairs `about.typ` with `about.de.typ`
+because both key to `pages/about`), not across time. Rename the file or set a `slug` and
+the page becomes a different page.
 
-Position is doing identity's job in three places, and each one pays for it:
+Position doing identity's job costs two things:
 
-1. **Announce.** `announce/standard/record.rs` computes the atproto record key as
-   `Rkey::derived(&doc.path)`, an FNV-1a hash of the page's permalink. Renaming a page
-   produces a different rkey, so the reconcile pass in `Standard::reconcile_documents`
-   sees one record that should exist and one that should not: it PUTs a new record and
-   DELETEs the old. The `at://` URI changes. Anything that referenced the old record now
-   points at nothing.
-2. **Redirects.** A rename is invisible to the build. The author must notice, and
-   hand-write `redirect: ("/old/",)` into the frontmatter, or the old URL 404s. The
-   build has every fact needed to know a move happened and cannot express it.
-3. **Cache.** `graph/cache.rs` keys the manifest `pages: BTreeMap<PathBuf, Entry>`. A
-   moved file with byte-identical content misses the cache and recompiles, because the
-   only handle the cache has on the page is where it used to live.
-
-This is the jj insight applied to content: a change has a stable identity across
-rewrites, while the commit hash churns. Baudelaire already reaches for it (translation
-identity is `collection+slug`, cache validity is a content hash) but never separates the
-axes, so identity keeps collapsing back into position.
+1. **Announce.** `Rkey::derived(&doc.path)` hashes the permalink. A rename makes the
+   reconcile pass PUT a new record and DELETE the old one, so the `at://` URI changes
+   and every reference to it dangles.
+2. **Redirects.** A rename is invisible to the build. The author has to notice and
+   hand-write `redirect: ("/old/",)`, or the old URL 404s.
 
 ## The inversion that makes this cheap
 
-jj needs an operation log because a commit is an immutable object: you cannot write a
-stable id into a thing you are about to replace, so the id lives beside the object and
-rewrite operations carry it forward.
+jj keeps change ids in an operation log because a commit is immutable: you cannot write
+an id into an object you are about to replace. A `.typ` file is edited in place and
+moved with `git mv`, so its id can live **inside it**, and every move carries it for
+free: no log, no rename detection, no VCS coupling, and it survives a tarball or a
+depth-1 clone.
 
-A `.typ` file is not immutable. It is edited in place and moved with `git mv`. So the id
-can live **inside the object**, and every rewrite carries it for free, with no log, no
-heuristics, and no VCS coupling. This is strictly stronger than jj's model: the identity
-survives leaving version control entirely (a tarball, a copied directory, a fresh clone
-at depth 1).
-
-Only one thing genuinely needs a log, and it is not identity: *history*. "What URL did
-this page used to have" is not recoverable from the current tree at any price. That, and
-only that, justifies a persisted ledger.
+Only *history* ("which URLs did this page have") needs a log, because it is not
+recoverable from the current tree. That alone justifies the ledger in phase 3.
 
 ## Design
 
 ### Three types, three questions
 
-- **`Uid`** (new): identity. 128 random bits, assigned once, never derived from content
-  or location. Lives in frontmatter as `id`.
+- **`Uid`** (new): identity. Random, assigned once, never derived from content or
+  location. Frontmatter key `id`.
 - **`graph::Hash`** (exists): content. Unchanged.
-- **`PageKey`** (renamed from `PageId`): position. `collection/slug`, with its doc
-  comment corrected to say it is a positional key and explicitly not stable across
-  renames.
-
-The rename is churn across roughly eight files, but the current name is actively
-misleading: it is what let position stand in for identity in the first place.
+- **`PageKey`** (renamed from `PageId`): position, `collection/slug`. Its doc says it is
+  positional and not stable across renames. The rename touches about eight files; the
+  old name is what let position stand in for identity.
 
 ### Where the uid lives
 
-Frontmatter, one row in the existing `FIELDS` dispatch table in
-`content/frontmatter.rs`:
+One row in `FIELDS` (`content/frontmatter/mod.rs`), so every dialect reads it:
 
 ```typ
 #let frontmatter = (
-  id: "k7m2q9x4pb3nf8vd6rjw5tzhya",
+  id: "3lbm7wqk2fh6x",
   title: "Hello",
 )
 ```
 
-Properties this buys, none of which a sidecar or VCS-derived scheme can match:
+```yaml
+---
+id: 3lbm7wqk2fh6x
+title: Hello
+---
+```
 
-- Survives `git mv`, `jj move`, a manual rename in a file manager, and a fresh CI clone.
-- No rename *detection*. There is nothing to guess: the id is right there.
-- Works with no VCS at all.
-- Diffable and reviewable. A changed id shows up in review as a changed line.
+It survives `git mv`, a file-manager rename and a fresh clone, needs no VCS, and a
+changed id shows up in review as a changed line.
 
-**Compatibility note:** unknown frontmatter keys currently pass through as `extra`, so a
-site already using `id:` for its own purposes would find it captured by the parser. This
-needs a release note, and `id` should be rejected as a non-string with a precise error
-rather than silently ignored.
+Generated pages (taxonomy terms, listings, profile pages) have no source file and never
+get a uid; they keep positional identity.
 
 ### Format
 
-26 characters, Crockford base32, lowercase, of 128 random bits.
+The uid is shaped like an atproto TID: **13 characters of the base32-sortable alphabet,
+63 random bits** (top bit clear).
 
-- Legal as an atproto rkey with no encoding (charset `[A-Za-z0-9.\-_:~]`, max 512).
-- Filename-safe and URL-safe, so it can key a cache directory or an anchor.
-- No visually ambiguous characters, so it survives being read aloud or retyped.
+- It is the announce record key verbatim. `site.standard.document` declares
+  `key: "tid"` (its `com.atproto.lexicon.schema` record on standard.site's PDS), so the
+  key must match `^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$`.
+  `Rkey::derived` already produces this shape, so one alphabet (`atproto::id`'s
+  `ALPHABET`) serves both.
+- Filename-safe, URL-safe, no ambiguous characters.
+- 63 bits: a collision is a birthday problem at about 3 billion pages per site, and a
+  duplicate is a hard error anyway (below).
+- Parsed strictly: exactly 13 characters from the alphabet, top bit clear. One value has
+  one spelling, so duplicate detection compares values and strings alike.
 
-`getrandom` is already in the dependency graph unconditionally (via russh), so this adds
-no new build cost, and none at all to the slim flavor.
+`getrandom` is already linked unconditionally (via russh), so this adds no dependency.
 
-Rejected: ULID. Time-ordering is redundant with the `date` frontmatter the site already
-sorts on, and a ULID embeds the authoring timestamp into a value that gets published as
-a public record key. Small, but it is a fact leaking for no gain.
+Rejected:
+- **26-character Crockford base32 of 128 bits.** Not a valid TID, so it cannot be the
+  document's record key, and the extra bits buy nothing at site scale.
+- **ULID.** Its timestamp duplicates `date` and publishes the authoring time in a public
+  record key.
 
 ### Who assigns it (the hard invariant)
 
-**The build never writes to source files.** Not in `build`, not in `serve`, not in
-`check`. This is not a preference:
+**No build writes to a source file.** Not `build`, not `serve`, not `check`:
 
-- A build that rewrites content is not deterministic, and the whole cache design assumes
-  it is.
-- Under `serve`, a build that writes into the watched tree retriggers itself. That is an
-  infinite rebuild loop, and the watcher filter in `cli/serve.rs` would have to grow a
-  special case to paper over it.
-- A build that mutates the working tree makes CI dirty and makes review noisy.
+- the cache assumes a build is deterministic;
+- under `serve`, writing into the watched tree retriggers the build forever;
+- CI trees go dirty and reviews get noisy.
 
-So assignment happens at exactly two places, both explicit:
+So a uid is assigned in exactly two places, both explicit:
 
-- `baudelaire new` stamps a fresh uid into the page it scaffolds. Free, no new UX.
-- `baudelaire id` (new subcommand) backfills every unstamped page, printing a diff-style
-  summary and touching nothing else. This is the migration path for an existing site.
+- `baudelaire new` stamps one into the page it scaffolds.
+- `baudelaire id` stamps every page that has none, prints what it stamped, and touches
+  nothing else. It is how an existing site migrates.
 
-A page with no uid behaves exactly as it does today, at every one of the three sites.
-The whole feature is opt-in per page, which satisfies "generated pages are opt-in or
-user-overridable, never opinionated defaults".
+A page without a uid behaves exactly as today, so the feature is opt-in per page.
 
-### The ledger (needed only for redirects)
+### How a page is stamped
 
-`baudelaire.lock`-shaped, at the project root, committed:
+Stamping edits frontmatter structurally, never by string search:
+
+| Source | Edit |
+|---|---|
+| `.typ` | parse with `typst-syntax`; when `frontmatter` is bound to a dict literal, insert `id: "…",` as its first entry, keeping the file's indentation |
+| `.md`, YAML / TOML / KDL fence | insert the key as the fence's first line, in the fence's own syntax (the dialect modules in `content/markdown/frontmatter/` already know which one) |
+
+When the frontmatter is not a literal (`#let frontmatter = base + (title: "x")`, a
+function call), `id` refuses that page with a typed diagnostic that prints the line to
+add by hand, and moves on. It never guesses.
+
+Pages that already carry an `id` are skipped. A non-uid `id` (a site already using the
+key for its own data) is the malformed-uid error, whose help says to rename the site's
+key.
+
+### In templates
+
+`page.id` is the uid, or `none` for an unstamped page. Authors get a stable anchor and a
+stable DOM id.
+
+The id sits in the page's source, so stamping changes the source bytes and every
+stamped page rebuilds once. That is the right cost for a one-time migration, and it
+means the uid needs no separate place in the fingerprint.
+
+### New failure modes
+
+Each is a typed diagnostic in `error/content.rs`, one class per error:
+
+- **Duplicate uid.** Copying a file copies its id. Two pages with one uid is a hard error
+  at discovery, labelling both sources. The common case is starting a translation by
+  copying `about.typ` to `about.de.typ`, so the help says so: delete the `id` line from
+  the copy and run `baudelaire id`.
+- **Malformed uid.** Wrong length, alphabet or type. Hard error, never a silent fallback
+  to positional identity.
+
+## Phases
+
+Each ships alone and changes nothing for an unstamped site.
+
+1. **Identity.** `Uid`, the `id` field, `page.id`, duplicate and malformed detection,
+   `PageId` renamed `PageKey`, `new` stamps, `baudelaire id`. Nothing consumes the uid
+   yet.
+2. **Announce record key.** See below.
+3. **Ledger and automatic redirects.** See below.
+
+### 2. Announce
+
+`document_uri(did, path)` becomes `document_uri(did, uid)` for a stamped page, with the
+uid as the rkey. An unstamped page keeps `Rkey::derived(path)`.
+
+- A stamped page that moves keeps its `at://` URI; the record's content updates with
+  the new URL.
+- `SkipCache` (`announce/mod.rs`) keys by uid. The first run after upgrade re-sends
+  everything, which its doc already calls harmless: sends are idempotent and deletions
+  diff against the remote.
+
+The publication record has the same problem today: it is written under the rkey
+`self` (`PUBLICATION_RKEY`), and `site.standard.publication` also declares
+`key: "tid"`. It works only because a PDS does not validate a lexicon it does not know.
+Phase 2 moves it to a TID too, through the same confirm-and-move path, since every
+document's `site` field names the publication's `at://` URI and must move with it.
+
+**Cost:** moving existing records from the path-derived key to the uid is a create plus
+a delete, since atproto has no rename. It runs PUT-new then DELETE-old, so a failure
+leaves a duplicate, not a gap, and it sits behind an explicit confirmation listing every
+record that moves. After that, renames are free.
+
+### 3. Ledger and redirects
+
+`baudelaire.lock`-shaped, at the project root, committed, opt-in through a
+`history { }` block:
 
 ```kdl
 // uid -> permalinks it has occupied, newest first
-page "k7m2q9x4pb3nf8vd6rjw5tzhya" {
+page "3lbm7wqk2fh6x" {
   permalink "/posts/hello-world/"
   permalink "/posts/hello/"
 }
 ```
 
-Semantics deliberately copied from `Cargo.lock`, because the tension is identical (a
-build artifact that must be committed):
+The build **reads** the ledger and never writes it, which keeps the invariant above:
 
-- `baudelaire build` updates it in place.
-- `baudelaire check` reports drift and **fails**, so CI catches a missing commit. This
-  is the `--locked` equivalent and makes the file's staleness a build error rather than
-  a silent wrong redirect.
-- `serve` must exclude it from the watch filter. `cli/serve.rs` already centralises the
-  watched roots in `Filter::roots`, so this is one entry, not a special case sprinkled
-  around.
+- For a stamped page, every ledger permalink that differs from the current one gets a
+  redirect stub pointing straight at the current one, so there are no chains.
+- A current permalink the ledger lacks is drift. `build` warns, `check` fails, and both
+  name `baudelaire id`, which records the current permalinks alongside stamping. CI
+  catches an uncommitted ledger the way `--locked` catches a stale `Cargo.lock`.
+- Stubs go through the same `Claim` path as manual `redirect` frontmatter
+  (`content/mod.rs`): prune leaves them alone, a stub colliding with a real page fails
+  the existing uniqueness check, and language scoping reuses `engine/emit/redirect.rs`
+  rather than copying it.
+- Manual `redirect` keeps working for URLs that were never this page's permalink (an
+  import from an older site).
 
-Opt-in via a `history { }` config block. With it absent, no ledger is read or written
-and redirects stay fully manual.
-
-Rejected: deriving old permalinks from git/jj history. It is slow, couples the build to
-two VCS CLIs, and silently returns nothing under `actions/checkout`'s default
-depth-1 clone, which is the exact environment where a wrong answer ships.
-
-## What each payoff actually looks like
-
-### 1. Announce
-
-`document_uri(did, path)` becomes `document_uri(did, uid)`, and the rkey is the uid
-verbatim (no hashing: it is already rkey-legal and already opaque).
-
-- A stamped page that moves keeps its `at://` URI. The record's *content* updates with
-  the new URL; the record's *identity* does not move. Subscribers keep their reference.
-- An unstamped page keeps `Rkey::derived(path)`. No behaviour change.
-- `SkipCache` (`announce/mod.rs`) currently keys by rkey string; it moves to keying by
-  uid. Changing the key means one full re-send on first run after upgrade, which the
-  module's own doc already declares harmless: sends are idempotent and deletions diff
-  against the remote, never against the cache.
-
-**Honest cost:** the migration itself breaks URIs once. atproto has no rename; moving a
-record from the path-derived rkey to the uid rkey is a create plus a delete. The
-sequence should be PUT-new-then-DELETE-old so a failure leaves a duplicate rather than a
-gap, and it should be gated behind an explicit confirmation in the announce summary,
-listing exactly which records will move. After that one migration, renames are free
-forever.
-
-### 2. Redirects
-
-For each stamped page, compare the current permalink against the ledger's newest entry.
-On change: emit a redirect stub for **every** historical permalink, all pointing at the
-current one, and prepend the new permalink to the ledger.
-
-- Emitting from every historical entry rather than just the previous one means no
-  redirect chains: `/a/` and `/b/` both land directly on `/c/`, one hop each.
-- Auto stubs go through the same `Claim` path as manual `redirect` frontmatter in
-  `content/mod.rs`, so: prune leaves them alone (they are claimed outputs), and a
-  collision between an auto stub and a real page is caught by the existing uniqueness
-  check instead of one silently overwriting the other.
-- Language scoping must reuse the existing rule. `engine/emit/redirect.rs` already
-  carries a subtlety about unlocalized old paths producing stubs in both scopes; the
-  auto path must go through that same code, not a parallel copy of it.
-- Manual `redirect` frontmatter keeps working and composes: it is for URLs that were
-  never this page's permalink (an import from a previous site), which no ledger can
-  know.
-
-### 3. Cache
-
-`pages: BTreeMap<PathBuf, Entry>` keys on the uid when present, else the path.
-
-**Honest scope of the win:** the reusable work is the moved page's own typst compile,
-which is the expensive part per page. That is real but bounded. Two things it does *not*
-fix, which should not be claimed:
-
-- Changing the permalink *pattern* in config changes the config hash and rebuilds
-  everything, by design. Identity does not and should not change that.
-- Other pages that link to the moved page still re-render, because their output genuinely
-  changed.
-
-The point is narrower than "renames become free": keyed by path, per-page reuse across a
-move is not even *expressible*. Keyed by identity, it is.
-
-## New failure modes
-
-These are the real cost of the feature and each needs a precise typed diagnostic, per
-`error/fs.rs`:
-
-- **Duplicate uid.** Copying a `.typ` file copies its id. Two pages claiming one
-  identity must be a hard error at discovery, labelling both source paths. This is the
-  most likely mistake and the one that would corrupt announce state silently if allowed
-  through.
-- **Malformed uid.** Wrong length, wrong charset, wrong type. Hard error, never a
-  silent fall back to positional identity.
-- **Ledger drift under `check`.** Its own error class, with a help line naming the
-  command to run.
-
-## Open decision: exposing the uid to templates
-
-`page.id` in a template would give authors a stable anchor and a stable DOM id. But it
-means stamping a page changes its rendered bytes, so the backfill command becomes a
-site-wide content change rather than a metadata-only one.
-
-Recommendation: expose it. The alternative is a value the build knows and the author
-cannot see, and the one-time rebuild is exactly what a one-time backfill should cost.
-
-## Rollout
-
-Each phase is independently shippable and none changes behaviour for an unstamped site.
-
-1. **`Uid` type, frontmatter field, duplicate/malformed detection, `new` stamps,
-   `baudelaire id` backfills.** No consumer yet. Ships the identity without spending it.
-2. **Cache keys on uid.** Smallest blast radius, entirely local, easiest to verify.
-3. **Announce rkey.** Needs the one-time migration path and its confirmation prompt.
-4. **Ledger and auto-redirects.** The only phase that adds a committed artifact and a
-   new config block.
+Rejected: reading old permalinks out of git or jj history. Slow, ties the build to two
+VCS CLIs, and silently returns nothing under `actions/checkout`'s default depth-1 clone,
+which is exactly where a wrong answer ships.
 
 ## Parked, with reasons
 
+- **Cache keyed by uid.** The earlier draft promised that a moved page would reuse its
+  compile. It cannot: a page's fingerprint includes its permalink and the wrapper's
+  `#include` of its source path (`Prepare::input`, `Prepare::identity`), and typst's
+  own memoization keys on the `FileId`. A moved page misses whatever the manifest is
+  keyed by. Re-keying the manifest would be churn with no reuse to show for it.
 - **Translations stay on `PageKey`.** The uid answers "same page across time", not
-  "same page across languages", and those are different questions. Renaming `about.typ`
-  and `about.de.typ` together keeps them matched under position-based identity anyway,
-  so there is no bug here to fix. A `translation` frontmatter field naming another
-  page's uid would be a second mechanism for knowledge the file layout already carries.
-- **Uid in the content fingerprint.** It must not be. Cache validity is a question about
-  content; making it depend on identity inverts the whole split this spec exists to
-  draw.
+  "same page across languages". Moving `about.typ` and `about.de.typ` together keeps
+  them paired positionally, and a `translation` field naming another uid would be a
+  second home for what the file layout already says.
 
-## Touch list
+## Touch list (phase 1)
 
 | File | Change |
 |---|---|
-| `src/content/uid.rs` | new: `Uid` (generate, parse, Display, Serialize) |
-| `src/content/page.rs` | `PageId` -> `PageKey`; add `Page::uid: Option<Uid>` |
-| `src/content/frontmatter.rs` | one row in `FIELDS` |
-| `src/content/history.rs` | new: ledger load / diff / append |
-| `src/error/content.rs` | duplicate uid, malformed uid |
-| `src/graph/cache.rs` | manifest key |
-| `src/announce/standard/record.rs` | `document_uri` takes a uid |
-| `src/announce/mod.rs` | `SkipCache` keys by uid |
-| `src/engine/emit/redirect.rs` | ledger-derived stubs |
-| `src/cli/scaffold.rs` | `new` stamps |
-| `src/cli/id.rs` | new: backfill subcommand |
-| `src/cli/serve.rs` | ledger excluded from the watch filter |
-| `src/config/mod.rs` | `history { }` block |
+| `src/content/uid.rs` | new: `Uid` (`FromStr`, `Display`, random generation, serde) |
+| `src/atproto/id.rs` | `ALPHABET` shared with `Uid` |
+| `src/content/page.rs` | `PageId` renamed `PageKey`; `Page::uid: Option<Uid>` |
+| `src/content/frontmatter/mod.rs` | one `FIELDS` row |
+| `src/content/discovery.rs` | duplicate detection |
+| `src/error/content.rs` | duplicate uid, malformed uid, unstampable frontmatter |
+| `src/engine/compile/prepare.rs` | `page.id` in the template binding |
+| `src/cli/scaffold/draft.rs` | `new` stamps |
+| `src/cli/id.rs` | new: the backfill subcommand, structural edits per dialect |
+| `docs/content/write/` | the `id` field, `baudelaire id`, `page.id` |
