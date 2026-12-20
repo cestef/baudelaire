@@ -276,6 +276,9 @@ harness = false
 unsafe_code = "deny"
 
 [lints.clippy]
+# Denied for the library crate alone, by an attribute in `src/lib.rs`.
+disallowed_methods = "allow"
+disallowed_types = "allow"
 pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 

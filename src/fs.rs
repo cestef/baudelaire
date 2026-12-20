@@ -1,5 +1,15 @@
 //! Filesystem facade over `std::fs` that attaches path and operation context to
 //! every error (see [`crate::error::FsError`]).
+//!
+//! The one place `std::fs` is named: the crate denies its methods and types
+//! (`clippy.toml`), and the `#[expect]` below is the negative control, since an
+//! expectation the lint no longer fulfils fails the build.
+
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the facade is the one module that calls `std::fs`"
+)]
 
 mod beneath;
 mod contained;

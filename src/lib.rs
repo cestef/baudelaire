@@ -1,3 +1,5 @@
+#![deny(clippy::disallowed_methods, clippy::disallowed_types)]
+
 #[cfg(feature = "announce")]
 pub mod announce;
 #[cfg(feature = "announce")]
