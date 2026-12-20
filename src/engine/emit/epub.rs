@@ -347,7 +347,7 @@ mod tests {
 
     use super::{Book, Chapter, Epub3};
     use crate::config::Config;
-    use crate::content::{Data, Frontmatter, Page, PageId, Selection};
+    use crate::content::{Data, Frontmatter, Page, PageKey, Selection};
 
     /// A content document is parsed as XML, and typst-html leaves every void
     /// element unclosed: a chapter carrying an image used to make the whole
@@ -362,7 +362,7 @@ mod tests {
             title: "Guide".to_owned(),
         };
         let page = Page {
-            id: PageId::new("guide", "a"),
+            id: PageKey::new("guide", "a"),
             source: PathBuf::from("content/guide/a.typ"),
             frontmatter: Frontmatter {
                 title: Some("First".to_owned()),

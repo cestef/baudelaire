@@ -246,13 +246,13 @@ const ADAPTER: &str = include_str!("js/standalone.js");
 mod tests {
     use super::*;
     use crate::config::Router;
-    use crate::content::{Data, Frontmatter, PageId};
+    use crate::content::{Data, Frontmatter, PageKey};
     use crate::engine::emit::{Output, Recorder};
     use std::path::PathBuf;
 
     fn page(slug: &str, title: &str) -> Page {
         Page {
-            id: PageId::new("pages", slug),
+            id: PageKey::new("pages", slug),
             source: PathBuf::from(format!("content/{slug}.typ")),
             frontmatter: Frontmatter {
                 title: Some(title.to_owned()),
@@ -307,7 +307,7 @@ mod tests {
             let found = self
                 .0
                 .iter_mut()
-                .find(|(page, _)| page.id == PageId::new("pages", slug));
+                .find(|(page, _)| page.id == PageKey::new("pages", slug));
             found
                 .expect("a page by that slug")
                 .1

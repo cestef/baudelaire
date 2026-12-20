@@ -124,11 +124,11 @@ mod tests {
     #[test]
     fn corpus_is_ordered_by_url_not_by_cache_split() {
         use crate::config::Config;
-        use crate::content::{Data, Frontmatter, Page, PageId};
+        use crate::content::{Data, Frontmatter, Page, PageKey};
         use std::path::PathBuf;
 
         let page = |slug: &str| Page {
-            id: PageId::new("posts", slug),
+            id: PageKey::new("posts", slug),
             source: PathBuf::from(format!("content/{slug}.typ")),
             frontmatter: Frontmatter::default(),
             body: String::new(),

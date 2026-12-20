@@ -466,7 +466,7 @@ impl LinkMap {
 #[cfg(test)]
 mod tests {
     use super::{Backlinks, LinkMap, Outbound, Source, Target, UrlDeps};
-    use crate::content::{Data, Frontmatter, Page, PageId};
+    use crate::content::{Data, Frontmatter, Page, PageKey};
     use std::path::PathBuf;
 
     #[test]
@@ -546,7 +546,7 @@ mod tests {
 
     fn page(title: &str, permalink: &str) -> Page {
         Page {
-            id: PageId::new("posts", title),
+            id: PageKey::new("posts", title),
             source: PathBuf::from(format!("content/{}.typ", title.to_lowercase())),
             frontmatter: Frontmatter {
                 title: Some(title.to_owned()),

@@ -194,7 +194,7 @@ impl Redirects {
 mod tests {
     use super::Redirects;
     use crate::config::Config;
-    use crate::content::{Data, Frontmatter, Page, PageId};
+    use crate::content::{Data, Frontmatter, Page, PageKey};
     use crate::engine::emit::{Processor, Recorder, Site};
     use std::path::PathBuf;
 
@@ -202,7 +202,7 @@ mod tests {
     /// `source`.
     fn page(source: &str, permalink: &str, redirect: &[&str]) -> Page {
         Page {
-            id: PageId::new("posts", source),
+            id: PageKey::new("posts", source),
             source: PathBuf::from(source),
             frontmatter: Frontmatter {
                 redirect: redirect.iter().map(|s| (*s).to_owned()).collect(),

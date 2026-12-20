@@ -121,13 +121,13 @@ impl Llms {
 mod tests {
     use super::Llms;
     use crate::config::Config;
-    use crate::content::{Data, Frontmatter, Page, PageId};
+    use crate::content::{Data, Frontmatter, Page, PageKey};
     use crate::engine::emit::{Processor, Recorder, Site};
     use std::path::PathBuf;
 
     fn page(slug: &str, title: &str) -> Page {
         Page {
-            id: PageId::new("posts", slug),
+            id: PageKey::new("posts", slug),
             source: PathBuf::from(format!("content/{slug}.typ")),
             frontmatter: Frontmatter {
                 title: Some(title.to_owned()),

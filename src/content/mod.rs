@@ -29,7 +29,7 @@ pub use discovery::{Collection, Discovery, ROOT};
 pub use entities::{Attribution, Byline, Credit, Entity, Registries, Registry, Resolved};
 pub(crate) use frontmatter::check::Check;
 pub use frontmatter::{Frontmatter, Generated, Origin};
-pub use page::{Data, Page, PageId, Sibling, Siblings, Withheld};
+pub use page::{Data, Page, PageKey, Sibling, Siblings, Withheld};
 pub use pagination::Pagination;
 pub use relate::{Related, Relations};
 pub use section::Section;

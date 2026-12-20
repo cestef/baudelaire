@@ -258,7 +258,7 @@ impl Editor {
 mod order_tests {
     use super::Draft;
     use crate::config::CollectionConfig;
-    use crate::content::{Collection, Data, Frontmatter, Page, PageId};
+    use crate::content::{Collection, Data, Frontmatter, Page, PageKey};
     use std::path::PathBuf;
 
     fn collection(orders: &[i64]) -> Collection {
@@ -268,7 +268,7 @@ mod order_tests {
             pages: orders
                 .iter()
                 .map(|order| Page {
-                    id: PageId::new("posts", "a"),
+                    id: PageKey::new("posts", "a"),
                     source: PathBuf::from("content/posts/a.typ"),
                     frontmatter: Frontmatter {
                         order: Some(*order),

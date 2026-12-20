@@ -603,7 +603,7 @@ impl Cache {
 mod tests {
     use super::{Cache, GENERATED, SiteInputs};
     use crate::config::Config;
-    use crate::content::{Data, Frontmatter, Page, PageId};
+    use crate::content::{Data, Frontmatter, Page, PageKey};
     use crate::graph::Hash;
     use crate::render::RenderMaps;
     use crate::render::{AssetMap, LinkMap, SrcSets};
@@ -612,7 +612,7 @@ mod tests {
 
     fn page(source: &str, data: Data) -> Page {
         Page {
-            id: PageId::new("posts", source),
+            id: PageKey::new("posts", source),
             source: PathBuf::from(source),
             frontmatter: Frontmatter::default(),
             body: String::new(),

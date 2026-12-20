@@ -6,7 +6,7 @@ use std::fmt::{self, Write};
 
 use crate::codegen::{Call, Content, Value};
 use crate::config::Config;
-use crate::content::{Frontmatter, Page, PageId, Strings};
+use crate::content::{Frontmatter, Page, PageKey, Strings};
 
 /// Displays a lowercase section id as a title by capitalizing its first letter
 /// (`tags` -> `Tags`).
@@ -146,7 +146,7 @@ impl Nav {
 
 /// A generated page listing links under a title.
 pub struct Listing {
-    /// Owning section id, the synthetic source directory and [`PageId`] prefix.
+    /// Owning section id, the synthetic source directory and [`PageKey`] prefix.
     section: String,
     /// Unique slug within the section (source filename + page id).
     slug: String,
@@ -213,7 +213,7 @@ impl Listing {
         let base = crate::fs::canonical(&config.paths.content);
         let source = base.join(&section).join(format!("{}.typ", self.slug));
         Page::assemble(
-            PageId::new(&section, &self.slug),
+            PageKey::new(&section, &self.slug),
             source,
             Frontmatter {
                 title: Some(self.title.clone()),

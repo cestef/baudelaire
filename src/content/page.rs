@@ -85,11 +85,13 @@ pub enum Withheld {
     Expired,
 }
 
-/// Stable identifier for a page within the site.
+/// A page's position, `collection/slug`; stable across languages, not across renames.
+///
+/// Identity that survives a rename is the page's `Uid`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct PageId(pub String);
+pub struct PageKey(pub String);
 
-impl PageId {
+impl PageKey {
     pub fn new(collection: &str, slug: &str) -> Self {
         Self(format!("{collection}/{slug}"))
     }
@@ -102,7 +104,7 @@ impl PageId {
     }
 }
 
-impl std::fmt::Display for PageId {
+impl std::fmt::Display for PageKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
@@ -111,7 +113,7 @@ impl std::fmt::Display for PageId {
 /// A discovered content page.
 #[derive(Debug, Clone)]
 pub struct Page {
-    pub id: PageId,
+    pub id: PageKey,
     pub source: PathBuf,
     pub frontmatter: Frontmatter,
     pub body: String,
@@ -167,7 +169,7 @@ impl Page {
         let permalink = Self::permalink(collection, &frontmatter, &slug, &lang, path, config);
         let template = config.template_for(collection, frontmatter.template.clone());
         Ok(Self::assemble(
-            PageId::new(collection, &slug),
+            PageKey::new(collection, &slug),
             path.to_owned(),
             frontmatter,
             body,
@@ -201,7 +203,7 @@ impl Page {
     /// pages and generated listings.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn assemble(
-        id: PageId,
+        id: PageKey,
         source: PathBuf,
         frontmatter: Frontmatter,
         body: String,
@@ -391,7 +393,7 @@ impl Page {
     }
 
     /// The key pairing this page with its editions in other languages: a
-    /// frontmatter `translation` outright, else its [`PageId`] with the
+    /// frontmatter `translation` outright, else its [`PageKey`] with the
     /// language scope stripped off.
     pub(super) fn identity(&self) -> String {
         if let Some(key) = &self.frontmatter.translation {
@@ -551,13 +553,13 @@ mod tests {
     #[test]
     fn reversing_a_sort_leaves_the_tie_break_alone() {
         use crate::config::SortKey;
-        use crate::content::{Data, PageId};
+        use crate::content::{Data, PageKey};
         use time::{Date, Month};
 
         let config = Config::parse("site \"x\"").expect("config");
         let dated = |slug: &str| {
             Page::assemble(
-                PageId::new("posts", slug),
+                PageKey::new("posts", slug),
                 std::path::PathBuf::from(format!("content/posts/{slug}.md")),
                 Frontmatter {
                     date: Date::from_calendar_date(2024, Month::September, 30).ok(),
