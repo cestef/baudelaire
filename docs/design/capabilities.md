@@ -1,6 +1,6 @@
 # Capability-based filesystem access
 
-Status: accepted, being built (issue #10).
+Status: accepted, being built (issue #10). Milestones 1 and 2 are done.
 
 ## Threat model
 
@@ -174,12 +174,24 @@ lookups, russh's key load (site-owned), and every subprocess. Each is listed in
    statics, prune, clean, serve routes, deploy reads, theme install/update/remove
    through their roots; `under_real`, `Walk::inside`, `Prune::owns`,
    `Route::within` deleted.
-2. **Typst reads.** `Files` loads through the roots and the read allow-list
-   (`paths { include }` replaces `serve { include }`, breaking); directory themes
-   sealed like package themes, `Sealed` and `Theme::part` deleted; `svg.rs`,
-   `externalize.rs`, `compile/image.rs` resolve through `Files::resolve` (fixes
-   the package-theme image bug); collection and taxonomy `template` keys parsed
-   as `Contained`.
+2. **Typst reads** (done). `Files` loads through the roots and `Allowed`
+   (`world/allowed.rs`; `Reads` and `Reach` were taken), checked on the project
+   arm of the loader and in `Project::locate`, the one resolver the `svg` and
+   image markers use (fixes the package-theme image bug). `paths { include }`
+   replaces `serve { include }`, which is refused through `Section::MOVED` with
+   the new spelling named. A directory theme is a mount like a package, both
+   served through the theme's `Root`; package files are read through a root
+   opened at the package; `Sealed` and `Theme::part` are gone (`Part` opens a
+   theme directory through the root). Template keys are checked as `Contained`
+   by a `layout` shape, on six keys (collection, paginate, taxonomy listing,
+   cards, pdf, bundle) rather than the two the plan named.
+
+   Deviations: a link inside `content`, `templates`, `assets` or `static` that
+   leads elsewhere in the project is the author's own and is admitted, found by a
+   rescan when a path misses the list, so a link added mid-session is seen. A
+   theme part (`static/`, `assets/`, `theme.kdl`) that links out of the theme is
+   still read as absent rather than refused, as the existing test and docs say.
+   Entity `pages` and `data` sources are admitted by their config keys.
 3. **Asset pipeline.** `Confine` narrows to the allow-list and reads through the
    roots; grass's `read` confined; rolldown's `load` returns the source; the
    tsconfig is always pinned; `image_dimensions` and encre-css take bytes.
