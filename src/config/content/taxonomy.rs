@@ -73,7 +73,7 @@ pub struct ListingConfig {
     pub size: Option<usize>,
 
     /// The layout those listings render through.
-    #[key(opt text)]
+    #[key(opt layout)]
     pub template: Option<String>,
 
     /// The path segment before a term page's number, as in `/tags/rust/page/2/`.

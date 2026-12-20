@@ -319,6 +319,16 @@ impl ConfigError {
         )
     }
 
+    pub fn escaping_layout(source: &str, path: &str, span: SourceSpan) -> Self {
+        Self::at(
+            source,
+            ConfigErrorKind::EscapingLayout {
+                path: path.to_owned(),
+            },
+            span,
+        )
+    }
+
     pub fn theme_reach(source: &str, path: &str, span: SourceSpan) -> Self {
         Self::at(
             source,
@@ -839,6 +849,13 @@ pub enum ConfigErrorKind {
         help("name a file relative to `dist`, with no leading `/` and no `..`")
     )]
     EscapingFile { path: String },
+
+    #[error("{} is not a template under the templates directory", Code(.path))]
+    #[diagnostic(
+        code(baudelaire::config::escaping_layout),
+        help("name a file relative to `templates`, with no leading `/` and no `..`")
+    )]
+    EscapingLayout { path: String },
 
     #[error("a theme's config names {}, outside the project", Code(.path))]
     #[diagnostic(

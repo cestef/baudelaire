@@ -36,7 +36,7 @@ pub struct PdfPages {
     /// The typst template each page is typeset with.
     ///
     /// A paged template file under the templates directory.
-    #[key(text)]
+    #[key(layout)]
     pub template: String,
 }
 

@@ -16,7 +16,7 @@ pub struct CardsConfig {
     /// The typst template each card is drawn with.
     ///
     /// A file under the templates directory.
-    #[key(text)]
+    #[key(layout)]
     pub template: String,
 
     /// Card width in pixels.

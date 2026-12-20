@@ -76,6 +76,15 @@ macro_rules! rule {
         )
     };
 
+    (@shape $how:ident, $t:ty, $key:expr, $field:ident, $doc:literal, layout) => {
+        $crate::config::vocab::rule!(
+            @$how $t, $key, $field, $doc,
+            $crate::config::dispatch::Kind::Path,
+            |v: &::std::string::String| v.clone().into(),
+            |n: &::kdl::KdlNode, t: &str| $crate::config::node::NodeExt::layout(n, t)
+        )
+    };
+
     (@shape $how:ident, $t:ty, $key:expr, $field:ident, $doc:literal, asset) => {
         $crate::config::vocab::rule!(
             @$how $t, $key, $field, $doc,

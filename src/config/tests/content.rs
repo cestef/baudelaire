@@ -263,3 +263,29 @@ fn a_taxonomy_prefix_is_a_permalink_piece_like_its_sibling() {
     .expect("an ordinary prefix");
     assert_eq!(config.content.taxonomies[0].1.listing.prefix, "seite");
 }
+
+/// A layout is imported by path, so every key that names one refuses a path
+/// that could import another file of the project.
+#[test]
+fn a_layout_must_stay_under_the_templates_directory() {
+    let keys = [
+        "content { collections { posts { template PATH } } }",
+        "content { collections { posts { paginate { template PATH } } } }",
+        "content { taxonomies { tags { listing { template PATH } } } }",
+        "artifacts { cards { template PATH } }",
+        "artifacts { pdf { pages { template PATH } } }",
+        "artifacts { bundles { guide { template PATH } } }",
+    ];
+    for key in keys {
+        for path in ["\"../x.typ\"", "\"/etc/x.typ\"", "\"a/../../x.typ\""] {
+            let text = key.replace("PATH", path);
+            assert_eq!(
+                super::code(&text),
+                "baudelaire::config::escaping_layout",
+                "{text}"
+            );
+        }
+        let nested = key.replace("PATH", "\"sub/x.typ\"");
+        assert!(Config::parse(&nested).is_ok(), "{nested}");
+    }
+}

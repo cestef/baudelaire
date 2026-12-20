@@ -125,6 +125,10 @@ pub(super) trait NodeExt {
     /// This node's first argument as a file name that stays inside the output
     /// directory, judged by [`crate::fs::Contained`].
     fn contained(&self, text: &str) -> Result<String>;
+    /// This node's first argument as a template file under the templates
+    /// directory, judged by [`crate::fs::Contained`]: a layout is imported by
+    /// path, so one naming `..` would import any file of the project.
+    fn layout(&self, text: &str) -> Result<String>;
 }
 
 /// One name in a toggled list, and whether it is being added or removed: the
@@ -512,6 +516,14 @@ impl NodeExt for KdlNode {
         match crate::fs::Contained::new(&path) {
             Some(_) => Ok(path),
             None => Err(ConfigError::escaping_file(text, &path, NodeExt::span(self)).into()),
+        }
+    }
+
+    fn layout(&self, text: &str) -> Result<String> {
+        let path = self.string(text, 0)?;
+        match crate::fs::Contained::new(&path) {
+            Some(_) => Ok(path),
+            None => Err(ConfigError::escaping_layout(text, &path, NodeExt::span(self)).into()),
         }
     }
 }

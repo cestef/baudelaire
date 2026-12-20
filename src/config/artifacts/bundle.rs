@@ -76,7 +76,7 @@ pub struct BundleConfig {
     pub formats: Vec<BundleFormat>,
 
     /// The paged typst template the PDF is laid out with.
-    #[key(text)]
+    #[key(layout)]
     pub template: String,
 }
 

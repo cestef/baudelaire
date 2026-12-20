@@ -38,7 +38,7 @@ pub struct CollectionConfig {
     pub permalink: Option<String>,
 
     /// The layout its pages render through.
-    #[key(opt text)]
+    #[key(opt layout)]
     pub template: Option<String>,
 
     /// Generate an index over the collection. Its presence turns the index on; `#false` turns it off again.
@@ -122,7 +122,7 @@ pub struct PaginateConfig {
     /// The layout the index renders through.
     ///
     /// As distinct from the collection's `template`, which wraps its members.
-    #[key(opt text)]
+    #[key(opt layout)]
     pub template: Option<String>,
 
     /// Where the index publishes, if not at the collection's own path.
