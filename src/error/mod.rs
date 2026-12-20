@@ -21,6 +21,7 @@ pub mod config;
 pub mod content;
 pub mod deploy;
 pub mod entity;
+pub mod env;
 pub mod fs;
 pub mod hook;
 pub mod image;
@@ -52,7 +53,8 @@ pub use config::{ConfigError, ConfigErrorKind};
 pub use content::ContentError;
 pub use deploy::DeployError;
 pub use entity::EntityError;
-pub use fs::{FsError, Op};
+pub use env::EnvError;
+pub use fs::{FsError, Op, Unread};
 pub use hook::{HookError, Phase as HookPhase};
 pub use image::ImageError;
 pub use link::{Broken, BrokenLinks, Dead, DeadLinks, Orphan, OrphanPages};
@@ -86,6 +88,10 @@ pub enum BaudelaireErrorKind {
     #[error(transparent)]
     #[diagnostic(transparent)]
     Fs(#[from] crate::error::FsError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Env(#[from] crate::error::EnvError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]

@@ -38,8 +38,8 @@ impl Logs {
     }
 
     /// Install the global subscriber; called once, at CLI startup.
-    pub fn install(self) {
-        let env = std::env::var("RUST_LOG").ok();
+    pub fn install(self) -> Result<(), crate::error::EnvError> {
+        let env = crate::env::Var("RUST_LOG").get()?;
         tracing_subscriber::fmt()
             .with_env_filter(EnvFilter::new(self.directive(env.as_deref())))
             .with_writer(std::io::stderr)
@@ -48,6 +48,7 @@ impl Logs {
             .with_ansi(Self::color())
             .compact()
             .init();
+        Ok(())
     }
 
     /// Whether these events keep their colour: the answer `anstream` gives for

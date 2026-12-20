@@ -27,9 +27,9 @@ pub enum ClockError {
         source: time::error::ComponentRange,
     },
 
-    #[error("{} is not valid UTF-8: {}", Code(Clock::EPOCH), Code(.value))]
-    #[diagnostic(code(baudelaire::clock::unicode))]
-    Unicode { value: String },
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Env(#[from] crate::error::EnvError),
 }
 
 impl ClockError {
@@ -44,12 +44,6 @@ impl ClockError {
         Self::Range {
             value: value.to_owned(),
             source,
-        }
-    }
-
-    pub fn unicode(value: &std::ffi::OsStr) -> Self {
-        Self::Unicode {
-            value: value.to_string_lossy().into_owned(),
         }
     }
 }

@@ -59,6 +59,15 @@ pub enum AnnounceError {
         message: String,
     },
 
+    #[error("XRPC {} failed ({status}), and its error body could not be read", Code(.nsid))]
+    #[diagnostic(code(baudelaire::announce::xrpc_unread))]
+    XrpcUnread {
+        nsid: String,
+        status: u16,
+        #[source]
+        source: Box<ureq::Error>,
+    },
+
     #[error("HTTP request to the PDS failed")]
     #[diagnostic(code(baudelaire::announce::http))]
     Http {
@@ -123,6 +132,14 @@ impl AnnounceError {
             nsid: nsid.into(),
             status,
             message: message.into(),
+        }
+    }
+
+    pub fn xrpc_unread(nsid: impl Into<String>, status: u16, source: ureq::Error) -> Self {
+        Self::XrpcUnread {
+            nsid: nsid.into(),
+            status,
+            source: Box::new(source),
         }
     }
 

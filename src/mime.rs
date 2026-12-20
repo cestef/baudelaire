@@ -113,14 +113,26 @@ impl ImageFormat {
     }
 
     /// The pixel size of the raster `source` holds, read from its header alone,
-    /// or `None` for a source this build cannot read as one.
+    /// or `None` for bytes that are not a raster this build reads; only a
+    /// failure to read them is an error.
     #[cfg(feature = "images")]
-    pub fn dimensions(source: impl std::io::BufRead + std::io::Seek) -> Option<(u32, u32)> {
-        image::ImageReader::new(source)
-            .with_guessed_format()
-            .ok()?
+    pub fn dimensions(
+        source: impl std::io::BufRead + std::io::Seek,
+    ) -> std::io::Result<Option<(u32, u32)>> {
+        match image::ImageReader::new(source)
+            .with_guessed_format()?
             .into_dimensions()
-            .ok()
+        {
+            Ok(size) => Ok(Some(size)),
+            Err(image::ImageError::IoError(error)) => Err(error),
+            Err(
+                image::ImageError::Decoding(_)
+                | image::ImageError::Unsupported(_)
+                | image::ImageError::Limits(_)
+                | image::ImageError::Parameter(_)
+                | image::ImageError::Encoding(_),
+            ) => Ok(None),
+        }
     }
 
     pub fn mime(self) -> Mime {

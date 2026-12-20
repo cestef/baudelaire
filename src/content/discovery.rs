@@ -126,10 +126,13 @@ impl<'a> Discovery<'a> {
     }
 
     fn place(&self, page: &Page) -> UidPlace {
-        let located = Located::of(&page.source, self.project).and_then(|found| {
-            let span = found.span(&[Step::Key("id".to_owned())])?;
-            Some((found.text().to_owned(), span))
-        });
+        let located = Located::of(&page.source, self.project)
+            .map(|found| {
+                let found = found?;
+                let span = found.span(&[Step::Key("id".to_owned())])?;
+                Some((found.text().to_owned(), span))
+            })
+            .map_err(crate::error::Unread::new);
         UidPlace::new(&page.source, located)
     }
 

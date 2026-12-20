@@ -437,6 +437,15 @@ impl Files {
         self.system.resolve(id)
     }
 
+    /// [`Self::resolve`], where a generated module answers `None` rather than
+    /// failing: it is served from memory and has no path to depend on.
+    pub(super) fn located(&self, id: FileId) -> FileResult<Option<PathBuf>> {
+        if self.modules.file(id).is_none() && Modules::owner(&id).is_some() {
+            return Ok(None);
+        }
+        self.resolve(id).map(Some)
+    }
+
     /// Whether the build may read `id`, for a reader that resolves a path
     /// itself and so bypasses [`FileLoader::load`].
     pub(super) fn admit(&self, id: FileId) -> FileResult<()> {

@@ -208,8 +208,10 @@ impl ResponseExt for ureq::http::Response<ureq::Body> {
     fn json<T: serde::de::DeserializeOwned>(&mut self, nsid: &str) -> Result<T, AnnounceError> {
         let status = self.status().as_u16();
         if !(200..300).contains(&status) {
-            let message = self.body_mut().read_to_string().unwrap_or_default();
-            return Err(AnnounceError::xrpc(nsid, status, message));
+            return Err(match self.body_mut().read_to_string() {
+                Ok(message) => AnnounceError::xrpc(nsid, status, message),
+                Err(source) => AnnounceError::xrpc_unread(nsid, status, source),
+            });
         }
         Ok(self.body_mut().read_json::<T>()?)
     }

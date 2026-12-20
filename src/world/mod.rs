@@ -336,9 +336,13 @@ impl Project {
         }
     }
 
-    /// Resolve a file id the compiler touched back to its filesystem path.
-    pub fn path_of(&self, id: FileId) -> Option<PathBuf> {
-        self.files.read().loader().resolve(id).ok()
+    /// Resolve a file id the compiler touched back to its filesystem path;
+    /// `None` for a generated module, which has none.
+    pub fn path_of(&self, id: FileId) -> Result<Option<PathBuf>> {
+        self.files.read().loader().located(id).map_err(|why| {
+            crate::error::typ::TypstFileError::of(Path::new(id.vpath().get_without_slash()), &why)
+                .into()
+        })
     }
 
     /// The file a project path names as the compiler would open it: through the
@@ -357,20 +361,17 @@ impl Project {
 
     /// The files a tracked compilation read, excluding its own `main` source,
     /// canonicalized where the path resolves and kept lexically where it does
-    /// not, since a dependency that goes unrecorded can never invalidate.
-    pub fn dependencies<W: World>(
-        &self,
-        world: &Tracked<W>,
-    ) -> std::result::Result<Deps, crate::error::FsError> {
+    /// not, since a dependency that goes unrecorded can never invalidate. One
+    /// that cannot be resolved at all fails, for the same reason.
+    pub fn dependencies<W: World>(&self, world: &Tracked<W>) -> Result<Deps> {
         let main = world.main();
-        Ok(world
-            .accessed()
-            .into_iter()
-            .filter(|id| *id != main)
-            .filter_map(|id| self.path_of(id))
-            .map(crate::fs::canonical)
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .into())
+        let mut paths = Vec::new();
+        for id in world.accessed().into_iter().filter(|id| *id != main) {
+            if let Some(path) = self.path_of(id)? {
+                paths.push(crate::fs::canonical(path)?);
+            }
+        }
+        Ok(paths.into())
     }
 }
 

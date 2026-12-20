@@ -7,6 +7,7 @@ use std::path::Path;
 use miette::{Diagnostic, LabeledSpan, NamedSource, Severity, SourceCode, SourceSpan};
 
 use super::aggregate::{Aggregate, Finding, Kind};
+use super::fs::Unread;
 use crate::ui::{Code, Text};
 
 /// Why a link did not resolve.
@@ -34,6 +35,8 @@ pub struct Broken {
     /// [`BrokenLinks`] constructor so parent and children render alike.
     severity: Severity,
     miss: Miss,
+    /// Why the source could not be read again to point into, when it could not.
+    unread: Option<Unread>,
 }
 
 impl Broken {
@@ -48,7 +51,10 @@ impl Broken {
     }
 
     fn missing(page: String, target: String, source: &Path, miss: Miss) -> Self {
-        let text = crate::fs::read_to_string(source).unwrap_or_default();
+        let (text, unread) = match crate::fs::read_to_string(source) {
+            Ok(text) => (text, None),
+            Err(why) => (String::new(), Some(Unread::new(why))),
+        };
         let span = text
             .find(&target)
             .map(|offset| SourceSpan::new(offset.into(), target.len()));
@@ -60,6 +66,7 @@ impl Broken {
             span,
             severity: Severity::Error,
             miss,
+            unread,
         }
     }
 }
@@ -108,6 +115,12 @@ impl Diagnostic for Broken {
             Some(label.to_owned()),
             span,
         ))))
+    }
+
+    fn related<'a>(&'a self) -> Option<Box<dyn Iterator<Item = &'a dyn Diagnostic> + 'a>> {
+        self.unread
+            .as_ref()
+            .map(|unread| Box::new(std::iter::once(unread as &dyn Diagnostic)) as _)
     }
 }
 

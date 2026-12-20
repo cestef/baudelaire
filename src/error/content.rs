@@ -334,20 +334,32 @@ pub struct UidPlace {
     page: Option<NamedSource<String>>,
     #[label("this id")]
     span: Option<SourceSpan>,
+    #[related]
+    unread: Option<crate::error::Unread>,
 }
 
 impl UidPlace {
-    /// The place `path` writes its id, `None` where the page could not be re-read.
-    pub fn new(path: &std::path::Path, located: Option<(String, SourceSpan)>) -> Self {
+    /// The place `path` writes its id: `None` where the page no longer parses
+    /// that far, the failure where it could not be read again.
+    pub fn new(
+        path: &std::path::Path,
+        located: Result<Option<(String, SourceSpan)>, crate::error::Unread>,
+    ) -> Self {
         let named = path.display().to_string();
-        let (page, span) = match located {
-            Some((text, span)) => (Some(NamedSource::new(named.clone(), text)), Some(span)),
-            None => (None, None),
+        let (page, span, unread) = match located {
+            Ok(Some((text, span))) => (
+                Some(NamedSource::new(named.clone(), text)),
+                Some(span),
+                None,
+            ),
+            Ok(None) => (None, None, None),
+            Err(why) => (None, None, Some(why)),
         };
         Self {
             path: named,
             page,
             span,
+            unread,
         }
     }
 }

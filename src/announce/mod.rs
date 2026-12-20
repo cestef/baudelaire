@@ -106,13 +106,21 @@ pub struct SkipCache {
 }
 
 impl SkipCache {
-    /// Loads the cache for `backend`: a missing or corrupt one is empty, an
-    /// unreadable one is an error.
-    pub fn load(backend: &str) -> Result<Self> {
-        let bytes = crate::fs::present(crate::fs::read(Self::path(backend)))?;
-        Ok(bytes
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default())
+    /// Loads the cache for `backend`: a missing one is empty, a corrupt one is
+    /// empty and warned about, an unreadable one is an error.
+    pub fn load(backend: &str, ui: &crate::ui::Ui) -> Result<Self> {
+        let path = Self::path(backend);
+        let Some(bytes) = crate::fs::present(crate::fs::read(&path))? else {
+            return Ok(Self::default());
+        };
+        Ok(serde_json::from_slice(&bytes).unwrap_or_else(|source| {
+            ui.warn(crate::error::warning::CacheCorrupt {
+                what: crate::error::Artifact::AnnounceCache,
+                path,
+                source,
+            });
+            Self::default()
+        }))
     }
 
     /// Whether `id` was last sent with this exact `fingerprint`.

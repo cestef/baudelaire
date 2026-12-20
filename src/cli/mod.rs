@@ -570,7 +570,7 @@ impl Cli {
     #[allow(clippy::needless_pass_by_value)]
     pub fn run(self) -> Result<()> {
         self.global.color.install();
-        crate::ui::trace::Logs::new(self.global.verbose).install();
+        crate::ui::trace::Logs::new(self.global.verbose).install()?;
         let ui = Ui::new(self.level());
         let result = self.dispatch(&ui);
         let warned = ui.warnings();

@@ -159,8 +159,11 @@ impl ImageRef {
     /// or `None` for a file that is gone or is not a raster this build reads.
     #[cfg(feature = "images")]
     fn dimensions(source: &Path) -> Result<Option<(u32, u32)>, FsError> {
-        Ok(crate::fs::present(crate::fs::open(source))?
-            .and_then(|file| ImageFormat::dimensions(std::io::BufReader::new(file))))
+        let Some(file) = crate::fs::present(crate::fs::open(source))? else {
+            return Ok(None);
+        };
+        ImageFormat::dimensions(std::io::BufReader::new(file))
+            .map_err(|why| FsError::new(crate::error::Op::Read, source, why))
     }
 
     /// The widths a `srcset` for this image can offer: the configured ones

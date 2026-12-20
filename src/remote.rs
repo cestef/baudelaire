@@ -174,9 +174,7 @@ impl Options<'_> {
             }
             return Ok(line);
         }
-        if let Ok(secret) = std::env::var(env)
-            && !secret.is_empty()
-        {
+        if let Some(secret) = crate::env::Var(env).filled()? {
             return Ok(secret);
         }
         self.interaction

@@ -26,7 +26,7 @@ fn a_face_is_found_in_a_directory_the_environment_lists() {
     );
 
     let list = std::env::join_paths([site.path("nowhere"), dir]).expect("join");
-    let found = site.run_with(&["build"], &[("TYPST_FONT_PATHS", &list.to_string_lossy())]);
+    let found = site.run_with(&["build"], &[("TYPST_FONT_PATHS", &list)]);
     let stderr = String::from_utf8_lossy(&found.stderr);
     assert!(found.status.success(), "build failed: {stderr}");
     assert!(

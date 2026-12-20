@@ -9,6 +9,7 @@ use thiserror::Error;
 use crate::config::dispatch::Keys;
 use crate::content::entities::{Entity, Snippet};
 use crate::content::frontmatter::check::Fault;
+use crate::error::Unread;
 use crate::ui::{Code, Text, markup};
 
 #[derive(Error, Diagnostic, Debug)]
@@ -40,6 +41,8 @@ pub enum EntityError {
         src: Option<NamedSource<String>>,
         #[label("declared here")]
         span: Option<SourceSpan>,
+        #[related]
+        unread: Option<Unread>,
     },
 
     #[error(
@@ -61,6 +64,8 @@ pub enum EntityError {
         #[label("should carry {want}")]
         span: Option<SourceSpan>,
         want: String,
+        #[related]
+        unread: Option<Unread>,
     },
 
     #[error(
@@ -83,6 +88,8 @@ pub enum EntityError {
         #[label("must be {want}")]
         span: Option<SourceSpan>,
         want: String,
+        #[related]
+        unread: Option<Unread>,
     },
 
     #[error(
@@ -103,6 +110,8 @@ pub enum EntityError {
         #[label("must be {want}")]
         span: Option<SourceSpan>,
         want: String,
+        #[related]
+        unread: Option<Unread>,
     },
 
     #[error(
@@ -120,14 +129,8 @@ pub enum EntityError {
 
 impl EntityError {
     /// One name reaching two entities, underlined at the second of them.
-    pub fn alias(
-        registry: &str,
-        alias: &str,
-        first: &str,
-        second: &str,
-        snippet: Option<Snippet>,
-    ) -> Self {
-        let (src, span) = Snippet::parts(snippet);
+    pub fn alias(registry: &str, alias: &str, first: &str, second: &str, snippet: Snippet) -> Self {
+        let (src, span, unread) = snippet.parts();
         Self::Alias {
             registry: registry.to_owned(),
             alias: alias.to_owned(),
@@ -135,17 +138,13 @@ impl EntityError {
             second: second.to_owned(),
             src,
             span,
+            unread,
         }
     }
 
     /// An entity that fails the fields its registry declares.
-    pub(crate) fn field(
-        registry: &str,
-        entity: &Entity,
-        fault: &Fault,
-        snippet: Option<Snippet>,
-    ) -> Self {
-        let (src, span) = Snippet::parts(snippet);
+    pub(crate) fn field(registry: &str, entity: &Entity, fault: &Fault, snippet: Snippet) -> Self {
+        let (src, span, unread) = snippet.parts();
         let (registry, id, key) = (registry.to_owned(), entity.id().to_owned(), fault.key());
         let (source, at) = (entity.from().source(), entity.from().at());
         match fault {
@@ -163,6 +162,7 @@ impl EntityError {
                 key,
                 src,
                 span,
+                unread,
             },
             Fault::Refused { want, .. } => Self::RefusedField {
                 help: markup!("declared by `{}`, in {}", source, &at),
@@ -172,6 +172,7 @@ impl EntityError {
                 key,
                 src,
                 span,
+                unread,
             },
             Fault::Mismatch { want, got, .. } => Self::Field {
                 help: markup!("declared by `{}`, in {}", source, &at),
@@ -182,6 +183,7 @@ impl EntityError {
                 key,
                 src,
                 span,
+                unread,
             },
         }
     }
@@ -217,6 +219,8 @@ pub struct Unresolved {
     src: Option<NamedSource<String>>,
     /// Where in it, when the frontmatter could be read into.
     span: Option<SourceSpan>,
+    /// Why the page could not be read again to point into, when it could not.
+    unread: Option<Unread>,
     severity: Severity,
 }
 
@@ -228,9 +232,9 @@ impl Unresolved {
         taxonomy: &str,
         term: &str,
         known: &[&str],
-        snippet: Option<Snippet>,
+        snippet: Snippet,
     ) -> Self {
-        let (src, span) = Snippet::parts(snippet);
+        let (src, span, unread) = snippet.parts();
         Self {
             help: if known.is_empty() {
                 markup!(
@@ -245,6 +249,7 @@ impl Unresolved {
             term: term.to_owned(),
             src,
             span,
+            unread,
             severity: Severity::Error,
         }
     }
@@ -295,6 +300,12 @@ impl Diagnostic for Unresolved {
             Some("no entity answers to this".to_owned()),
             span,
         ))))
+    }
+
+    fn related<'a>(&'a self) -> Option<Box<dyn Iterator<Item = &'a dyn Diagnostic> + 'a>> {
+        self.unread
+            .as_ref()
+            .map(|unread| Box::new(std::iter::once(unread as &dyn Diagnostic)) as _)
     }
 }
 

@@ -20,6 +20,8 @@ enum Unexpanded {
     Secret(String),
     /// A theme named the variable, and a theme may not read the environment.
     Theme(String),
+    /// The variable is set to something that is not text.
+    Unreadable(crate::error::EnvError),
 }
 
 /// A [`KdlValue`] written back as the KDL source that parses to it, for a
@@ -173,8 +175,8 @@ impl Env {
     fn expand(raw: &str) -> Result<String, Unexpanded> {
         let unset = Structural::mode();
         let lookup = |name: &str| match unset {
-            Unset::Themed => None,
-            Unset::Fails | Unset::Stands => std::env::var(name).ok(),
+            Unset::Themed => Ok(None),
+            Unset::Fails | Unset::Stands => crate::env::Var(name).get(),
         };
         Self::expand_with(raw, lookup, unset)
     }
@@ -183,7 +185,7 @@ impl Env {
     /// environment so a test never has to mutate it.
     fn expand_with(
         raw: &str,
-        lookup: impl Fn(&str) -> Option<String>,
+        lookup: impl Fn(&str) -> Result<Option<String>, crate::error::EnvError>,
         unset: Unset,
     ) -> Result<String, Unexpanded> {
         let mut out = String::with_capacity(raw.len());
@@ -203,6 +205,7 @@ impl Env {
                 return Err(Unexpanded::Secret(name.to_owned()));
             }
             let value = lookup(name)
+                .map_err(Unexpanded::Unreadable)?
                 .or_else(|| default.map(str::to_owned))
                 .or_else(|| unset.stand_in())
                 .ok_or_else(|| match unset {
@@ -253,6 +256,7 @@ impl ValueExt for KdlValue {
                     Unexpanded::Missing(name) => ConfigError::env(text, &name, span).into(),
                     Unexpanded::Secret(name) => ConfigError::secret(text, &name, span).into(),
                     Unexpanded::Theme(name) => ConfigError::theme_env(text, &name, span).into(),
+                    Unexpanded::Unreadable(why) => why.into(),
                 })
             },
         )
@@ -357,7 +361,7 @@ mod tests {
 
     #[test]
     fn env_expands_variables_defaults_and_literals() {
-        let env = |name: &str| (name == "APP_ENV").then(|| "prod".to_owned());
+        let env = |name: &str| Ok((name == "APP_ENV").then(|| "prod".to_owned()));
         let fails = Unset::Fails;
         assert_eq!(
             Env::expand_with("site-${APP_ENV}", env, fails).unwrap(),
@@ -379,7 +383,7 @@ mod tests {
 
     #[test]
     fn env_unset_without_default_errors() {
-        let env = |_: &str| None;
+        let env = |_: &str| Ok(None);
         let err = Env::expand_with("${MISSING}", env, Unset::Fails).unwrap_err();
         assert!(
             matches!(&err, Unexpanded::Missing(name) if name == "MISSING"),
@@ -389,7 +393,7 @@ mod tests {
 
     #[test]
     fn env_refuses_a_variable_holding_a_credential() {
-        let env = |_: &str| Some("hunter2".to_owned());
+        let env = |_: &str| Ok(Some("hunter2".to_owned()));
         for name in crate::config::Secrets::ALL {
             let err = Env::expand_with(&format!("${{{name}}}"), env, Unset::Fails).unwrap_err();
             assert!(
@@ -401,13 +405,13 @@ mod tests {
 
     #[test]
     fn env_is_not_read_for_a_theme() {
-        let err = Env::expand_with("x/${HOME}", |_| None, Unset::Themed).unwrap_err();
+        let err = Env::expand_with("x/${HOME}", |_| Ok(None), Unset::Themed).unwrap_err();
         assert!(
             matches!(&err, Unexpanded::Theme(name) if name == "HOME"),
             "{err:?}"
         );
         assert_eq!(
-            Env::expand_with("${HOME:-fallback}", |_| None, Unset::Themed).unwrap(),
+            Env::expand_with("${HOME:-fallback}", |_| Ok(None), Unset::Themed).unwrap(),
             "fallback"
         );
         let _themed = Themed::begin();
@@ -416,7 +420,7 @@ mod tests {
 
     #[test]
     fn env_unset_stands_in_for_a_structural_pass() {
-        let env = |_: &str| None;
+        let env = |_: &str| Ok(None);
         assert_eq!(
             Env::expand_with("${MISSING}", env, Unset::Stands).unwrap(),
             Unset::PLACEHOLDER

@@ -10,6 +10,7 @@ pub mod content;
 pub mod deploy;
 pub mod digest;
 pub mod engine;
+pub mod env;
 pub mod error;
 pub mod fs;
 pub mod generated;

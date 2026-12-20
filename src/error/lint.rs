@@ -9,6 +9,7 @@ use miette::{Diagnostic, LabeledSpan, NamedSource, Severity, SourceCode, SourceS
 use serde::{Deserialize, Serialize};
 
 use super::aggregate::{Aggregate, Finding, Kind};
+use super::fs::Unread;
 use crate::render::Site;
 use crate::ui::{Bytes, Code, Text};
 
@@ -140,14 +141,25 @@ pub struct Flaw {
     /// Error under `check { strict }`, warning otherwise; set by the [`Flaws`]
     /// constructor so parent and children render alike.
     severity: Severity,
+    /// Why the source could not be read again to point into, when it could not.
+    unread: Option<Unread>,
 }
 
 impl Flaw {
     /// The span is kept only when it lies within `source`: miette prints
     /// `[Failed to read contents for label]` for a span into text it lacks.
-    pub fn new(page: String, lint: Lint, at: Option<&Site>, source: Option<&str>) -> Self {
+    pub fn new(
+        page: String,
+        lint: Lint,
+        at: Option<&Site>,
+        source: Option<Result<&str, Unread>>,
+    ) -> Self {
+        let unread = match &source {
+            Some(Err(why)) => Some(why.clone()),
+            _ => None,
+        };
         let (name, text, span) = match (at, source) {
-            (Some(site), Some(text)) if site.offset + site.len <= text.len() => (
+            (Some(site), Some(Ok(text))) if site.offset + site.len <= text.len() => (
                 site.file.clone(),
                 text.to_owned(),
                 Some(SourceSpan::new(site.offset.into(), site.len)),
@@ -160,6 +172,7 @@ impl Flaw {
             src: crate::error::PageSource(name, text).into(),
             span,
             severity: Severity::Warning,
+            unread,
         }
     }
 }
@@ -167,19 +180,19 @@ impl Flaw {
 /// The source files a batch of findings points into, read once each.
 #[derive(Default)]
 pub struct Sources {
-    /// Project-relative path -> its text, `None` for a file that is not on
-    /// disk.
-    files: HashMap<String, Option<String>>,
+    /// Project-relative path -> its text, or why it could not be read.
+    files: HashMap<String, Result<String, Unread>>,
 }
 
 impl Sources {
-    /// The text of the file a finding points into, read on first ask.
-    pub fn at(&mut self, at: Option<&Site>, root: &Path) -> Option<&str> {
+    /// The text of the file a finding points into, read on first ask; `None`
+    /// for a finding that points into no file.
+    pub fn at(&mut self, at: Option<&Site>, root: &Path) -> Option<Result<&str, Unread>> {
         let site = at?;
-        self.files
-            .entry(site.file.clone())
-            .or_insert_with(|| crate::fs::read_to_string(root.join(&site.file)).ok())
-            .as_deref()
+        let read = self.files.entry(site.file.clone()).or_insert_with(|| {
+            crate::fs::read_to_string(root.join(&site.file)).map_err(Unread::new)
+        });
+        Some(read.as_deref().map_err(Clone::clone))
     }
 }
 
@@ -214,6 +227,12 @@ impl Diagnostic for Flaw {
             Some(self.lint.label().to_owned()),
             span,
         ))))
+    }
+
+    fn related<'a>(&'a self) -> Option<Box<dyn Iterator<Item = &'a dyn Diagnostic> + 'a>> {
+        self.unread
+            .as_ref()
+            .map(|unread| Box::new(std::iter::once(unread as &dyn Diagnostic)) as _)
     }
 }
 
@@ -293,11 +312,35 @@ mod tests {
     }
 
     #[test]
+    fn a_source_that_cannot_be_read_again_is_related_not_dropped() {
+        let unread =
+            super::Unread::new(crate::fs::read_to_string("does/not/exist.typ").unwrap_err());
+        let flaw = Flaw::new(
+            "a.typ".into(),
+            Lint::Alt,
+            Some(&at(0, 4)),
+            Some(Err(unread)),
+        );
+        assert!(flaw.labels().is_none());
+        assert_eq!(flaw.related().map(Iterator::count), Some(1));
+    }
+
+    #[test]
     fn a_span_past_the_end_of_the_source_is_dropped() {
-        let flaw = Flaw::new("a.typ".into(), Lint::Alt, Some(&at(2, 900)), Some("short"));
+        let flaw = Flaw::new(
+            "a.typ".into(),
+            Lint::Alt,
+            Some(&at(2, 900)),
+            Some(Ok("short")),
+        );
         assert!(flaw.labels().is_none());
 
-        let flaw = Flaw::new("a.typ".into(), Lint::Alt, Some(&at(0, 5)), Some("short"));
+        let flaw = Flaw::new(
+            "a.typ".into(),
+            Lint::Alt,
+            Some(&at(0, 5)),
+            Some(Ok("short")),
+        );
         assert!(flaw.labels().is_some());
     }
 }

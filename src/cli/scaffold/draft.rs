@@ -242,17 +242,19 @@ impl Editor {
     /// Open `path` in `$VISUAL`/`$EDITOR`, best-effort: a missing or failing
     /// editor is a note, never a failed command.
     fn open(path: &Path, ui: &Ui) {
-        let editor = std::env::var("VISUAL")
-            .or_else(|_| std::env::var("EDITOR"))
-            .ok()
-            .filter(|e| !e.is_empty());
+        let editor = crate::env::Var("VISUAL")
+            .filled()
+            .transpose()
+            .or_else(|| crate::env::Var("EDITOR").filled().transpose())
+            .transpose();
         match editor {
-            Some(editor) => {
-                if let Err(e) = Command::new(&editor).arg(path).status() {
-                    ui.detail(format_args!("could not launch `{editor}`: {e}"));
+            Err(source) => ui.warn(crate::error::warning::EditorUnset { source }),
+            Ok(Some(editor)) => {
+                if let Err(source) = Command::new(&editor).arg(path).status() {
+                    ui.warn(crate::error::warning::EditorUnlaunched { editor, source });
                 }
             }
-            None => ui.detail(format_args!(
+            Ok(None) => ui.detail(format_args!(
                 "set {} to open new files here",
                 "$EDITOR".cyan()
             )),

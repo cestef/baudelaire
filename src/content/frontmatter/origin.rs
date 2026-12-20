@@ -187,23 +187,29 @@ pub(crate) enum Located {
 
 impl Located {
     /// Re-read `path` far enough to locate a value inside its frontmatter.
-    /// `None` when the page cannot be read or parsed, which leaves the
-    /// diagnostic snippet-less rather than failing while reporting a failure.
-    pub(crate) fn of(path: &Path, project: &crate::world::Project) -> Option<Self> {
+    /// `None` when it no longer parses that far; a failure to read it is the
+    /// caller's to attach to the diagnostic it was decorating.
+    pub(crate) fn of(
+        path: &Path,
+        project: &crate::world::Project,
+    ) -> crate::error::Result<Option<Self>> {
         #[cfg(feature = "markdown")]
         if crate::config::Config::has_ext(path, crate::config::Config::MARKDOWN) {
             use crate::content::markdown::Document;
 
-            let text = String::from_utf8(crate::fs::read(path).ok()?).ok()?;
+            let Ok(text) = String::from_utf8(crate::fs::read(path)?) else {
+                return Ok(None);
+            };
             let named = path.display().to_string();
-            let spans = Document::split(&text, &named)
-                .ok()?
-                .block(&named, &text)
-                .ok()?
-                .spans;
-            return Some(Self::Block { text, spans });
+            let block = Document::split(&text, &named)
+                .ok()
+                .and_then(|document| document.block(&named, &text).ok());
+            return Ok(block.map(|block| Self::Block {
+                spans: block.spans,
+                text,
+            }));
         }
-        Some(Self::Typst(project.source(path).ok()?))
+        Ok(Some(Self::Typst(project.source(path)?)))
     }
 
     /// The text a diagnostic renders its snippet from.

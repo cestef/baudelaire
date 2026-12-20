@@ -1,8 +1,6 @@
 //! What a build calls today: the instant `SOURCE_DATE_EPOCH` fixes, or the
 //! wall clock.
 
-use std::env::VarError;
-
 use time::OffsetDateTime;
 
 use crate::error::ClockError;
@@ -24,12 +22,9 @@ impl Clock {
     /// The clock the environment asks for: fixed when `SOURCE_DATE_EPOCH` is
     /// set and not empty, the wall clock otherwise.
     pub fn system() -> Result<Self, ClockError> {
-        match std::env::var(Self::EPOCH) {
-            Err(VarError::NotPresent) => Ok(Self::Wall),
-            Ok(value) if value.is_empty() => Ok(Self::Wall),
-            Ok(value) => value.parse(),
-            Err(VarError::NotUnicode(value)) => Err(ClockError::unicode(&value)),
-        }
+        crate::env::Var(Self::EPOCH)
+            .filled()?
+            .map_or(Ok(Self::Wall), |value| value.parse())
     }
 
     pub fn now(self) -> OffsetDateTime {

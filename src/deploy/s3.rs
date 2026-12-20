@@ -62,7 +62,7 @@ impl Backend<Dist> for S3 {
             self.assets.clone(),
             access_key,
             secret_key,
-            Self::session_token(),
+            Self::session_token()?,
         );
         dist.reconcile(&bucket, self.config.delete, opts, ui)
     }
@@ -109,20 +109,17 @@ impl S3 {
 
     /// The session token accompanying temporary credentials, `None` without
     /// them.
-    fn session_token() -> Option<String> {
-        std::env::var(SESSION_TOKEN_ENV)
-            .ok()
-            .filter(|token| !token.is_empty())
+    fn session_token() -> Result<Option<String>, crate::error::EnvError> {
+        crate::env::Var(SESSION_TOKEN_ENV).filled()
     }
 
     fn credential(var: &str) -> Result<String> {
-        match std::env::var(var) {
-            Ok(value) if !value.is_empty() => Ok(value),
-            _ => Err(DeployError::MissingCredentials {
+        crate::env::Var(var).filled()?.ok_or_else(|| {
+            DeployError::MissingCredentials {
                 var: var.to_owned(),
             }
-            .into()),
-        }
+            .into()
+        })
     }
 }
 

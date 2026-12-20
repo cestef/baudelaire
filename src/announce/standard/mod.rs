@@ -160,7 +160,7 @@ impl Standard {
         publication: &AtUri,
         ui: &Ui,
     ) -> Result<()> {
-        let mut cache = SkipCache::load(self.name())?;
+        let mut cache = SkipCache::load(self.name(), ui)?;
         let remote: BTreeSet<String> = target
             .repo()
             .list_rkeys(DOCUMENT)?

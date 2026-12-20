@@ -9,7 +9,7 @@ use image::{DynamicImage, imageops::FilterType};
 
 use super::exif::Orientation;
 use crate::config::{Config, JpegConfig, OptimizeConfig, PngConfig, PngStrip, ResponsiveConfig};
-use crate::error::{AssetError, Result};
+use crate::error::{AssetError, FsError, Op, Result};
 use crate::mime::ImageFormat;
 
 use super::{Ctx, Handler, PathExt, Produced, Variant};
@@ -52,7 +52,9 @@ impl Handler for Raster {
         }
         let rel = file.rel.as_path();
         let bytes = file.root.read(rel)?;
-        let Some((full, _)) = ImageFormat::dimensions(std::io::Cursor::new(&bytes)) else {
+        let Some((full, _)) = ImageFormat::dimensions(Cursor::new(&bytes))
+            .map_err(|why| FsError::new(Op::Read, file.root.display(rel), why))?
+        else {
             return Ok(Vec::new());
         };
         let widths = images.responsive.applicable(full);

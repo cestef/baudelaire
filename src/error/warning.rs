@@ -810,3 +810,43 @@ pub struct ChangeUnresolved {
     #[source]
     pub source: crate::error::FsError,
 }
+
+/// `$VISUAL` or `$EDITOR` is set to something that is not text, so the new file
+/// is not opened; it is written either way.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("could not read the editor to open the new file in")]
+#[diagnostic(code(baudelaire::scaffold::editor_unset), severity(warning))]
+pub struct EditorUnset {
+    #[source]
+    pub source: crate::error::EnvError,
+}
+
+/// The editor `$VISUAL` or `$EDITOR` names could not be started; the new file
+/// is written either way.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("could not launch {}", Code(.editor))]
+#[diagnostic(
+    code(baudelaire::scaffold::editor_unlaunched),
+    severity(warning),
+    help("is it installed, and on the PATH?")
+)]
+pub struct EditorUnlaunched {
+    pub editor: String,
+    #[source]
+    pub source: std::io::Error,
+}
+
+/// A cache file that does not parse, started afresh: it only ever saves work.
+#[derive(thiserror::Error, miette::Diagnostic, Debug)]
+#[error("the {what} at {} does not parse and is started afresh", Code(.path.display()))]
+#[diagnostic(
+    code(baudelaire::cache::corrupt),
+    severity(warning),
+    help("nothing is lost but the work it saves; delete it to silence this")
+)]
+pub struct CacheCorrupt {
+    pub what: super::Artifact,
+    pub path: PathBuf,
+    #[source]
+    pub source: serde_json::Error,
+}

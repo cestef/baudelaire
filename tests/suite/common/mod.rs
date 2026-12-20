@@ -103,7 +103,7 @@ impl Site {
 
     /// [`Site::run`] with extra environment, for behaviour the environment
     /// shapes rather than the config.
-    pub fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+    pub fn run_with<V: AsRef<std::ffi::OsStr>>(&self, args: &[&str], env: &[(&str, V)]) -> Output {
         let mut cmd = self.cmd(args);
         for (key, value) in env {
             cmd.env(key, value);

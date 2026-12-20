@@ -190,3 +190,22 @@ impl Diagnostic for FsError {
         Some(Box::new(hint))
     }
 }
+
+/// A source read again only to point into it, which could not be read: the
+/// diagnostic it decorates stands without its snippet, and says why. Shared, as
+/// every finding in one file carries the same failure.
+#[derive(Debug, Clone, Error, Diagnostic)]
+#[error("could not read the source again to show where")]
+#[diagnostic(code(baudelaire::snippet::unread), severity(advice))]
+pub struct Unread {
+    #[source]
+    source: std::sync::Arc<crate::error::BaudelaireErrorKind>,
+}
+
+impl Unread {
+    pub fn new(source: impl Into<crate::error::BaudelaireErrorKind>) -> Self {
+        Self {
+            source: std::sync::Arc::new(source.into()),
+        }
+    }
+}
