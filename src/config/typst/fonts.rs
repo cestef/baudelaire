@@ -17,10 +17,10 @@ pub struct FontConfig {
     #[key(paths)]
     pub paths: Vec<PathBuf>,
 
-    /// Also use the fonts installed on the machine. Off, a build sees only what the project ships.
+    /// Also use the fonts installed on the machine.
     ///
-    /// Off, a build sees only typst's own bundled faces plus whatever `paths`
-    /// names.
+    /// Off, a build sees only typst's own bundled faces, whatever `paths`
+    /// names, and the directories `TYPST_FONT_PATHS` lists.
     #[key(flag)]
     pub system: bool,
 }

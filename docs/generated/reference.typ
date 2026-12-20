@@ -286,7 +286,7 @@
   (path: "typst.inputs", key: "inputs", shape: "key value ..", doc: "Values passed to every compile as `sys.inputs`, one `key value` line per entry.", depth: 1, section: false),
   (path: "typst.fonts", key: "fonts", shape: "block", doc: "Where a compile looks for glyphs.", depth: 1, section: true),
   (path: "typst.fonts.paths", key: "paths", shape: "text ..", doc: "Directories scanned recursively for fonts, searched before the system's own.", depth: 2, section: false),
-  (path: "typst.fonts.system", key: "system", shape: "flag", doc: "Also use the fonts installed on the machine. Off, a build sees only what the project ships.", depth: 2, section: false),
+  (path: "typst.fonts.system", key: "system", shape: "flag", doc: "Also use the fonts installed on the machine.", depth: 2, section: false),
   (path: "typst.registry", key: "registry", shape: "url", doc: "Where typst packages are fetched from.", depth: 1, section: false),
   (path: "client", key: "client", shape: "key value ..", doc: "Constants exposed to client-side JavaScript, one `key value` line per entry.", depth: 0, section: false),
   (path: "hooks", key: "hooks", shape: "block", doc: "External commands run before and after the build.", depth: 0, section: true),

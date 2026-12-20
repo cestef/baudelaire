@@ -25,6 +25,7 @@ pub(super) struct Fonts {
     /// The site's own directories, resolved against the root, kept out of the
     /// initializer so [`Fonts::digest`] can read them without forcing the scan.
     dirs: Vec<PathBuf>,
+    named: Vec<PathBuf>,
     /// What a face's path is recorded relative to, so the digest is the same
     /// after `mv site site2` and the warm manifest still hits.
     root: PathBuf,
@@ -35,21 +36,25 @@ impl Fonts {
     /// scanned yet.
     ///
     /// Searched most specific first: typst's bundled faces, then the ones the
-    /// site ships, then the machine's.
+    /// site ships, then the directories the environment names, then the
+    /// machine's.
     pub(super) fn of(config: &FontConfig, root: &Path) -> Self {
         let dirs: Vec<PathBuf> = config.paths.iter().map(|dir| root.join(dir)).collect();
         let base = root.to_path_buf();
         let paths = dirs.clone();
+        let named = Self::named();
+        let listed = named.clone();
         let system = config.system;
         Self {
             dirs,
+            named,
             root: base,
             store: LazyLock::new(Box::new(move || {
                 let started = std::time::Instant::now();
                 let mut fonts = FontStore::new();
                 #[cfg(feature = "embedded-fonts")]
                 fonts.extend(typst_kit::fonts::embedded());
-                for dir in &paths {
+                for dir in paths.iter().chain(&listed) {
                     fonts.extend(typst_kit::fonts::scan(dir));
                 }
                 if system {
@@ -57,7 +62,7 @@ impl Fonts {
                 }
                 tracing::debug!(
                     families = fonts.book().families().count(),
-                    dirs = paths.len(),
+                    dirs = paths.len() + listed.len(),
                     system,
                     elapsed = ?started.elapsed(),
                     "fonts loaded"
@@ -67,21 +72,40 @@ impl Fonts {
         }
     }
 
-    /// A fingerprint of the faces the site itself ships, or `None` when it
-    /// ships none.
+    /// The directories `TYPST_FONT_PATHS` lists, the variable typst-cli reads
+    /// and typix sets under Nix.
+    ///
+    /// Applied whether or not `fonts { system }` is on, as typst-cli applies
+    /// `--font-path` alongside `--ignore-system-fonts`.
+    fn named() -> Vec<PathBuf> {
+        const PATHS: &str = "TYPST_FONT_PATHS";
+        std::env::var_os(PATHS)
+            .map(|list| {
+                std::env::split_paths(&list)
+                    .filter(|dir| !dir.as_os_str().is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// A fingerprint of the faces the site itself ships and of the
+    /// directories the environment lists, or `None` when there are neither.
     ///
     /// A face is resolved by *name* out of a directory walk, never opened
     /// through [`World::file`](typst::World::file), so no page records reading
-    /// one and nothing else invalidates a build when a face is replaced.
+    /// one and nothing else invalidates a build when a face is replaced. A
+    /// listed directory counts by path alone: walking a machine's font
+    /// collection every build costs more than the miss it would catch, and a
+    /// Nix store path changes with its contents anyway.
     pub(super) fn digest(&self) -> Option<Hash> {
-        if self.dirs.is_empty() {
+        if self.dirs.is_empty() && self.named.is_empty() {
             return None;
         }
         let mut faces = Faces::new();
         for dir in &self.dirs {
             self.walk(dir, &mut faces);
         }
-        Some(Hash::of(&faces))
+        Some(Hash::of(&(faces, &self.named)))
     }
 
     /// Every font file under `dir`, recursively, keyed relative to the project

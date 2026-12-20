@@ -29,12 +29,17 @@ typst {
 )
 
 Search order runs from most specific to least: Typst's bundled faces, then your
-`paths`, then the system's. A face you ship therefore wins over a same-named one
-that happens to be installed.
+`paths`, then the directories `TYPST_FONT_PATHS` lists, then the system's. A face
+you ship therefore wins over a same-named one that happens to be installed.
 
 `system #false` makes the build reproducible. With it off, a page can only
 resolve to a bundled face or one in the project, so the same commit typesets the
 same bytes on your laptop and on CI.
+
+`TYPST_FONT_PATHS` is the variable `typst` itself reads, a `:`-separated list
+(`;` on Windows). It applies whether `system` is on or off, which is how a Nix
+build through typix hands fonts over. Changing the list rebuilds the site;
+replacing a face inside a listed directory does not.
 
 #callout(kind: "note")[
   A directory that is not there is an error before anything compiles. Scanning one

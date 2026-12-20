@@ -166,8 +166,9 @@ impl Project {
         self.files.read().loader().fingerprint()
     }
 
-    /// A content fingerprint over the faces the site ships itself, or `None`
-    /// when it ships none; see [`fonts::Fonts::digest`] for why it is needed.
+    /// A fingerprint over the faces the site ships and the font directories
+    /// the environment lists, or `None` when there are neither; see
+    /// [`fonts::Fonts::digest`] for why it is needed.
     pub fn fonts(&self) -> Option<crate::graph::Hash> {
         self.fonts.digest()
     }

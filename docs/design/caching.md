@@ -21,7 +21,10 @@ path) and the site's own fonts (`typst { fonts { paths } }`, resolved by *name* 
 of a store built by walking a directory). The font case shipped stale: naming a
 directory was in the config hash, replacing a file inside one already named was not,
 so a new cut of a face rebuilt nothing and the cards and PDFs kept the old outlines
-out of a green build. Adding a third such source means a third field there.
+out of a green build. The directories `TYPST_FONT_PATHS` lists ride in the same
+digest by path only, so changing the list rebuilds but editing a face inside one
+does not, the same trade as system fonts. Adding a third such source means a third
+field there.
 
 **A processor that answers `Processor::inputs` promises `claims()` is complete.**
 `inputs` names the slices of the site a whole-site pass reads (`Reads` in

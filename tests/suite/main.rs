@@ -22,6 +22,7 @@ mod deploy_ssh_e2e;
 mod discovery;
 mod external_e2e;
 mod features_e2e;
+mod fonts_e2e;
 mod frontmatter;
 mod history_e2e;
 mod i18n_e2e;
