@@ -1,6 +1,6 @@
 # Capability-based filesystem access
 
-Status: accepted, being built (issue #10). Milestones 1, 2 and 3 are done.
+Status: accepted and fully built (issue #10). Milestones 1 to 4 are done.
 
 ## Threat model
 
@@ -259,9 +259,36 @@ lookups, russh's key load (site-owned), and every subprocess. Each is listed in
    - The bundler clears a stale refusal before each run, and takes only the entry
      chunk's own `sourcemap_filename` as its map.
    - An unpinned `tsconfig.json` where the search used to find it warns.
-4. **No new ambient fs.** The remaining direct `std::fs` calls ported;
-   `clippy::disallowed_methods` on `std::fs::*` outside `fs/`, with a
-   negative-control test that the lint fires.
+4. **No new ambient fs** (done). Every `std::fs` call and `Path` probe in the library
+   goes through `crate::fs` (path facade) or a `Root`. `clippy.toml` lists the
+   `std::fs` free functions, `Path::{exists, is_file, is_dir, metadata,
+   symlink_metadata, canonicalize, read_dir, read_link, try_exists}` and the types
+   `File`, `OpenOptions`, `DirBuilder`; `src/lib.rs` denies both lints for the
+   library crate, and `Cargo.toml` allows them for the tests and benches, which are
+   other crates and build fixtures freely. `src/fs.rs` carries the one
+   `#[expect(clippy::disallowed_methods, clippy::disallowed_types)]`. That
+   expectation is the negative control: a facade that stops calling `std::fs`, or a
+   lint that stops firing, fails the build as an unfulfilled expectation.
+
+   Swallowed I/O errors were fixed in the same milestone. The rule per site: an
+   expected outcome is matched by kind (`fs::present` turns `NotFound` into `None`,
+   `Root::remove_empty_dir` accepts `DirectoryNotEmpty` and `NotADirectory`, which
+   `Lock::settled` used to), anything else propagates. A cache that cannot be
+   written after correct output is a `CacheUnsaved` warning where a `Ui` is
+   reachable (the link record, the publish skip-cache, an unknown host key that
+   could not be recorded) and an error elsewhere (the asset memo, the page store).
+   A rollback that fails while handling an earlier error is `Unrestored`: the first
+   error is its source and the rollback failure is related (asset publish, build
+   cleanup, an upload's staging file).
+
+   Residuals, each a probe or an enrichment whose failure the real read reports:
+   content hashes of files (`Hash::of_file`, `Config::digest_of`, the font scan) read
+   an unreadable file as absent, and the compile that uses it fails with the cause;
+   `Gate` probes for markdown and sass sources, `Verbatim::locate`, and the
+   `Path`-shaped `fs::exists`, `is_file` and `is_dir` answer no for an unreadable
+   path; the snippets in `Located::of`, `LinkError::missing` and `Flaws` re-read a
+   source to decorate a diagnostic and never fail it; the dev server answers a
+   client that hung up with nothing.
 
 Each milestone adds a negative-control e2e per hole it closes: a theme fixture
 that tries the escape and must fail.
