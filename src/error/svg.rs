@@ -49,6 +49,14 @@ pub enum SvgError {
         source: Box<crate::error::BaudelaireErrorKind>,
     },
 
+    #[error("{} could not be located", Code(.path))]
+    #[diagnostic(code(baudelaire::svg::unresolved))]
+    Unresolved {
+        path: String,
+        #[source]
+        source: typst::diag::FileError,
+    },
+
     #[error("{} nests more than {limit} levels deep", Code(.path))]
     #[diagnostic(
         code(baudelaire::svg::nested),
@@ -112,6 +120,13 @@ impl SvgError {
         Self::Unreadable {
             path: path.to_owned(),
             source: Box::new(source),
+        }
+    }
+
+    pub fn unresolved(path: &str, source: typst::diag::FileError) -> Self {
+        Self::Unresolved {
+            path: path.to_owned(),
+            source,
         }
     }
 

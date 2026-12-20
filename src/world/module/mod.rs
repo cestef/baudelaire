@@ -357,20 +357,6 @@ impl Sources {
         }
     }
 
-    /// The real file a mounted virtual path names, or `None` when the path is
-    /// not one, for a reader that resolves a path itself rather than through
-    /// the compiler.
-    pub(crate) fn real(vpath: &str, sources: &[(String, PathBuf)], root: &Path) -> Option<PathBuf> {
-        let key = vpath
-            .strip_prefix('/')?
-            .strip_prefix(Self::prefix())?
-            .strip_prefix('/')?;
-        sources
-            .iter()
-            .find(|(name, path)| Self::key(name, path) == key)
-            .map(|(_, path)| root.join(path))
-    }
-
     /// The real file `id` names, or `None` when it names nothing under the
     /// mount.
     fn file(&self, id: FileId) -> Option<&Path> {

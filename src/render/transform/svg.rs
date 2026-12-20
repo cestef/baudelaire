@@ -3,7 +3,7 @@
 //! Paths are project-absolute, and every file read here is reported through
 //! [`crate::render::Rewrite::read`] so the page depends on it.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use typst::ecow::EcoVec;
@@ -16,6 +16,7 @@ use crate::fs::Contained;
 use crate::graph::Hash;
 use crate::render::scope::Scoped;
 use crate::ui::markup;
+use crate::world::Project;
 use crate::world::module::Html;
 
 use super::{AttrsExt, Cx, DocumentExt, ElementExt, Exempt, Transform};
@@ -173,8 +174,7 @@ impl Transform for Svg {
 
     fn apply(&self, doc: &mut HtmlDocument, cx: &mut Cx<'_>) {
         let marker = *MARKER;
-        let root = cx.root;
-        let sources = &cx.config.paths.sources;
+        let project = cx.world.project();
         let mut read = Vec::new();
         let mut failed = Vec::new();
         doc.walk(|element| {
@@ -182,7 +182,7 @@ impl Transform for Svg {
                 return;
             };
             element.attrs.0.retain(|(key, _)| *key != marker);
-            match Self::inline(element, &path, root, sources) {
+            match Self::inline(element, &path, project) {
                 Ok(source) => read.push(source),
                 Err(why) => failed.push(why),
             }
@@ -203,10 +203,9 @@ impl Svg {
     fn inline(
         element: &mut HtmlElement,
         path: &str,
-        root: &Path,
-        sources: &[(String, PathBuf)],
+        project: &Project,
     ) -> Result<PathBuf, SvgError> {
-        let source = Self::locate(path, root, sources)?;
+        let source = Self::locate(path, project)?;
         let text =
             crate::fs::read_to_string(&source).map_err(|why| SvgError::unreadable(path, why))?;
         let parsed = roxmltree::Document::parse_with_options(&text, Icon::options())
@@ -249,18 +248,22 @@ impl Svg {
         }
     }
 
-    /// The project file a marker names: a declared source first, then
-    /// project-absolute and [`Contained`], since the path comes from template
-    /// text rather than typst's own resolution.
-    fn locate(path: &str, root: &Path, sources: &[(String, PathBuf)]) -> Result<PathBuf, SvgError> {
-        if let Some(file) = crate::world::module::Sources::real(path, sources, root) {
-            return Ok(file);
-        }
-        let rel = path
-            .strip_prefix('/')
+    /// The path a marker names, which must be project-absolute and
+    /// [`Contained`], since it comes from template text rather than typst's own
+    /// resolution.
+    fn contained(path: &str) -> Result<Contained<'_>, SvgError> {
+        path.strip_prefix('/')
             .and_then(Contained::new)
-            .ok_or_else(|| SvgError::path(path))?;
-        Ok(rel.under(root))
+            .ok_or_else(|| SvgError::path(path))
+    }
+
+    /// The file a marker names, through the resolver typst's own reads use, so
+    /// a mounted theme and a declared source are found where they are served.
+    fn locate(path: &str, project: &Project) -> Result<PathBuf, SvgError> {
+        Self::contained(path)?;
+        project
+            .locate(path)
+            .map_err(|why| SvgError::unresolved(path, why))
     }
 }
 
@@ -418,28 +421,22 @@ impl<'a> Icon<'a> {
 #[cfg(test)]
 mod tests {
     use super::{Icon, Svg};
-    use std::path::{Path, PathBuf};
-
-    fn locate(path: &str, root: &Path) -> Result<PathBuf, crate::error::SvgError> {
-        Svg::locate(path, root, &[])
-    }
+    use std::path::Path;
 
     fn executable(url: &str) -> bool {
         Icon::executable(url)
     }
 
     #[test]
-    fn locate_resolves_a_project_absolute_path() {
-        let root = Path::new("/site");
+    fn contained_accepts_a_project_absolute_path() {
         assert_eq!(
-            locate("/assets/icons/x.svg", root).unwrap(),
-            Path::new("/site/assets/icons/x.svg")
+            Svg::contained("/assets/icons/x.svg").unwrap().path(),
+            Path::new("assets/icons/x.svg")
         );
     }
 
     #[test]
-    fn locate_rejects_anything_that_could_leave_the_project() {
-        let root = Path::new("/site");
+    fn contained_rejects_anything_that_could_leave_the_project() {
         for path in [
             "assets/x.svg",
             "/../x.svg",
@@ -448,7 +445,7 @@ mod tests {
             "/",
             "",
         ] {
-            assert!(locate(path, root).is_err(), "{path} should be rejected");
+            assert!(Svg::contained(path).is_err(), "{path} should be rejected");
         }
     }
 

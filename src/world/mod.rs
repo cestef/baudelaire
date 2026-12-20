@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 use typst::{
     Feature, Features, Library, LibraryExt, World,
     comemo::Track,
-    diag::FileResult,
+    diag::{FileError, FileResult},
     engine::{Route, Sink, Traced},
     foundations::{Bytes, Datetime, Dict, IntoValue, Module, Str, Value},
     syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot},
@@ -341,6 +341,17 @@ impl Project {
         self.files.read().loader().resolve(id).ok()
     }
 
+    /// The file a project path names as the compiler would open it: through the
+    /// theme mount and the declared sources, which `root.join` does not see.
+    ///
+    /// For a reader that resolves a path out of marker text after the compile.
+    pub fn locate(&self, vpath: &str) -> FileResult<PathBuf> {
+        let vpath = VirtualPath::new(vpath)
+            .map_err(|why| FileError::Other(Some(typst::ecow::eco_format!("{why}"))))?;
+        let id = FileId::new(RootedPath::new(VirtualRoot::Project, vpath));
+        self.files.read().loader().resolve(id)
+    }
+
     /// The files a tracked compilation read, excluding its own `main` source,
     /// canonicalized where the path resolves and kept lexically where it does
     /// not, since a dependency that goes unrecorded can never invalidate.
@@ -472,6 +483,10 @@ pub struct PageWorld {
 impl PageWorld {
     pub fn id(&self) -> FileId {
         self.main.id()
+    }
+
+    pub fn project(&self) -> &Project {
+        &self.project
     }
 
     pub fn source(&self) -> &Source {

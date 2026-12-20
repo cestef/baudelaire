@@ -534,6 +534,75 @@ fn a_package_theme_supplies_its_layouts_assets_and_defaults() {
     );
 }
 
+/// A mounted package theme's pictures resolve through the mount, both an
+/// `image()` and an inlined `svg()`; the markers name a path under the mount
+/// that exists on no disk.
+#[test]
+#[cfg(all(unix, feature = "images"))]
+fn a_package_themes_images_resolve_through_its_mount() {
+    let site = Site::with(
+        r#"
+        site "T"
+        url "https://example.net"
+        theme "@local/plume:0.1.0"
+        paths { content "content"; dist "public" }
+        assets { images { extract #true } }
+        "#,
+    );
+    let home = site.path("home");
+    let package = home.join(".local/share/typst/packages/local/plume/0.1.0");
+    let write = |rel: &str, contents: &[u8]| {
+        let path = package.join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, contents).expect("write");
+    };
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(image::RgbImage::new(2, 2))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("encode");
+    write(
+        "typst.toml",
+        b"[package]\nname = \"plume\"\nversion = \"0.1.0\"\nentrypoint = \"lib.typ\"\n",
+    );
+    write("lib.typ", b"#let marker = 1\n");
+    write(
+        "templates/page.typ",
+        b"#import \"/.baudelaire/site/html.typ\": svg\n\
+          #let page(data, body) = [#image(\"../assets/x.png\") #svg(\"/.baudelaire/theme/assets/i.svg\")]\n",
+    );
+    write("assets/x.png", png.get_ref());
+    write(
+        "assets/i.svg",
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"><circle cx=\"1\" cy=\"1\" r=\"1\"/></svg>",
+    );
+    site.write(
+        "content/index.typ",
+        "#let frontmatter = (title: \"Home\", template: \"page.typ\",)\nHello.\n",
+    );
+
+    let out = site.run_with(
+        &["build"],
+        &[
+            ("HOME", &home.display().to_string()),
+            (
+                "XDG_DATA_HOME",
+                &home.join(".local/share").display().to_string(),
+            ),
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let html = site.output("index.html");
+    assert!(html.contains("<circle"), "the icon was inlined: {html}");
+    assert!(
+        html.contains("src=\"/assets/"),
+        "the picture was externalized: {html}"
+    );
+}
+
 /// A theme from a directory on disk: copied in, recorded, and brought forward
 /// from the same directory on the next update.
 #[test]

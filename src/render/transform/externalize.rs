@@ -12,6 +12,7 @@ use crate::config::Config;
 use crate::error::ImageError;
 use crate::fs::Contained;
 use crate::graph::AssetName;
+use crate::world::Project;
 use crate::render::Candidate;
 
 use super::{Cx, DocumentExt, ElementExt, Exempt, Transform};
@@ -57,6 +58,7 @@ impl Transform for Externalize {
     fn apply(&self, doc: &mut HtmlDocument, cx: &mut Cx<'_>) {
         let config = cx.config;
         let root = cx.root;
+        let project = cx.world.project();
         let mut refs = Vec::new();
         let mut failed = Vec::new();
         let mut variants = BTreeMap::new();
@@ -73,7 +75,13 @@ impl Transform for Externalize {
                 if let Some(url) = ImageRef::pipelined(vpath, root, config) {
                     return Some(url);
                 }
-                let image = ImageRef::of(vpath, root, config);
+                let image = match ImageRef::of(vpath, project, root, config) {
+                    Ok(image) => image,
+                    Err(why) => {
+                        failed.push(why);
+                        return None;
+                    }
+                };
                 let url = image.url(config);
                 if !image.widths.is_empty() {
                     variants.insert(url.clone(), image.candidates(config));
@@ -110,21 +118,28 @@ impl ImageRef {
     /// fingerprinting is on. The name keeps the directories the image was
     /// authored under, so `posts/a/cover.png` and `posts/b/cover.png` are two
     /// files rather than one name claimed twice.
-    fn of(vpath: &str, root: &Path, config: &Config) -> Self {
-        let source = root.join(vpath);
+    fn of(
+        vpath: &str,
+        project: &Project,
+        root: &Path,
+        config: &Config,
+    ) -> Result<Self, ImageError> {
+        let source = project
+            .locate(vpath)
+            .map_err(|why| ImageError::unresolved(vpath, why))?;
         let digest = config.digest_of(&source);
         let content = Self::rooted(&config.paths.content, root);
         let rel = Path::new(vpath)
             .strip_prefix(content)
             .unwrap_or_else(|_| Path::new(vpath));
-        Self {
+        Ok(Self {
             name: AssetName::new(rel, digest)
                 .path()
                 .to_string_lossy()
                 .into_owned(),
             widths: Self::widths(&source, config),
             source,
-        }
+        })
     }
 
     /// The widths a `srcset` for this image can offer: the configured ones

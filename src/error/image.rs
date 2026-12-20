@@ -21,12 +21,27 @@ pub enum ImageError {
         )
     )]
     Escaping { path: String },
+
+    #[error("{} could not be located", Code(.path))]
+    #[diagnostic(code(baudelaire::image::unresolved))]
+    Unresolved {
+        path: String,
+        #[source]
+        source: typst::diag::FileError,
+    },
 }
 
 impl ImageError {
     pub fn escaping(path: &str) -> Self {
         Self::Escaping {
             path: path.to_owned(),
+        }
+    }
+
+    pub fn unresolved(path: &str, source: typst::diag::FileError) -> Self {
+        Self::Unresolved {
+            path: path.to_owned(),
+            source,
         }
     }
 }
