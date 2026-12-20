@@ -1,0 +1,171 @@
+# Capability-based filesystem access
+
+Status: accepted, being built (issue #10).
+
+## Threat model
+
+A theme is untrusted: its `theme.kdl`, templates, scripts, stylesheets and the
+symlinks it ships. The site's own `config.kdl`, content and hooks are trusted.
+A theme must not make a build read outside the files it is allowed to read,
+publish a file the site did not mean to publish, or write anywhere but the
+output and its own install directory.
+
+Out of scope: subprocesses (`hooks`, `git`, the editor, snippet checkers) run
+with ambient authority and are configured by the site alone; mount points
+inside a root are crossed, as Go's `os.Root` and cap-std both do.
+
+## What is there today
+
+Three hand-rolled containment idioms, each written out at its call site:
+
+| Idiom | Where | Weakness |
+|---|---|---|
+| lexical `Contained` | 14 callers, `Reach` for theme.kdl paths | follows symlinks |
+| canonicalize + `starts_with` | `Theme::part`, `Sealed`, `Confine`, `Walk::inside`, `Prune::owns`, `Route::within`, `Open::resolve`, `clean::removable` | check then reopen by path (TOCTOU) |
+| `under_real` | theme install/uninstall, `verbatim` | same, plus a dangling link in an ancestor reads as absent |
+
+About 35 direct `std::fs` calls bypass `crate::fs`, and `graph/` aliases
+`std::fs` as `fs`.
+
+Holes found by the inventory that no idiom covers (all reachable from a theme):
+
+1. **A theme template reads the whole project.** Typst's project `FsRoot` serves
+   any file under the root, so `read("/.env")` or `#import "/.git/config"` from a
+   theme template works, and the result can be published.
+2. **Asset markers publish any project file.** A template can hand-write a
+   `baudelaire:asset:` `<img>` or the SVG marker; `externalize.rs` and `svg.rs`
+   resolve it with `root.join(vpath)` and copy or inline it.
+3. **`Confine` admits the whole project** for rolldown and grass imports, and
+   grass's `read` is unconfined (only `is_file` checks).
+4. **rolldown reads around the hook**: oxc_resolver walks up for `tsconfig.json`
+   and `package.json`, and follows `extends`, above the project root.
+5. **Directory themes are not sealed**; only package themes go through `Sealed`.
+6. **`template` keys are plain text**, so a theme's collection can name
+   `../x` (an existence probe today; typst refuses the import).
+
+And one functional bug on the way: `svg.rs`, `externalize.rs` and
+`compile/image.rs` resolve with `root.join` instead of `Files::resolve`, so a
+mounted package theme's `image("x.png")` points at a path that does not exist.
+
+## Prior art
+
+| | Symlink inside root | Symlink out | `..` | Absolute | Platforms |
+|---|---|---|---|---|---|
+| cap-std 4 `Dir` | followed | refused | allowed while beneath | refused | Linux openat2, else per-component |
+| Go 1.24 `os.Root` | followed | refused | allowed while beneath | refused | all, lexical on js/plan9 |
+| libpathrs | followed (or `NO_SYMLINKS`) | refused | bound to root | refused | Linux only, MPL/LGPL |
+| `rustix::openat2` | per flags | per flags | per flags | per flags | Linux only, no fallback |
+
+cap-std is the pick: cross-platform, pure Rust, Bytecode Alliance, wasmtime's
+WASI layer. One `openat2` per open on Linux 5.6+. Its escape error is a bare
+`PermissionDenied` ("a path led outside of the filesystem"), so we map it once
+into a typed error.
+
+## Design
+
+### One type per root
+
+`fs::Root` wraps a `cap_std::fs::Dir` with the path it was opened from (for
+diagnostics only, never to reopen). Every root is opened once, with the
+ambient-authority token, in one module, so `grep ambient_authority` lists every
+ambient open:
+
+| Root | Opened at | Who reads | Who writes |
+|---|---|---|---|
+| project | `cli::Root::enter` | content, data, the site's templates (unsealed, allow-listed: decision 4) | `config set`, scaffold, mirror |
+| theme | `Theme::resolve` | the theme's templates, assets, static, theme.kdl | none |
+| installed theme | `theme add/update/remove` | the lock | its own install |
+| dist | build start | `serve`, deploy | build, prune |
+| scratch, cache | build start | build | build |
+| package | after `obtain` | typst | typst-kit (download) |
+
+Our own reads, writes, walks, copies, renames and removals take a `&Root` and a
+relative path. `Contained` stays as the lexical parse of a relative path, which
+cap-std then resolves without escaping. `under_real`, `Theme::part`, `Sealed`,
+`Walk::inside`, `Prune::owns`, `Route::within` and `clean::removable` are deleted.
+
+### Escape is a typed error
+
+`FsError` gains `Op::Escape`, produced from the one place that maps cap-std's
+escape (decision 5). A guard refusal stays a domain error where the
+domain has words for it (`ThemeError::linked`).
+
+### Walk over a `Dir`
+
+`fs::Walk` becomes a recursion over `Dir::entries` + `DirEntry::open_dir`, which
+cannot leave the root, so the canonical-prefix check goes. It yields relative
+paths and keeps the open `Dir`, so the caller reads through the same handle the
+walk used (closes the `Static::place` copy race). `cap-std-ext::walk` exists, but
+our walk needs sorting and the `.git`/lock skips, so it stays ours.
+
+### Typst reads through our loader
+
+`Files` implements typst-kit's `FileLoader` already. `SystemFiles::load` and
+`FsRoot::load` are replaced by reads through the project, theme and package
+`Root`s. Directory and package themes are then sealed the same way, and
+`svg.rs`, `externalize.rs` and `compile/image.rs` resolve through
+`Files::resolve`, fixing the mount bug.
+
+### Asset pipeline
+
+- grass: our `grass::Fs` impl reads through the `Root`s, `read` included.
+- rolldown: the `load` hook returns the module's source read through a `Root`,
+  so rolldown never opens a module itself. The tsconfig is always pinned, so
+  oxc_resolver has no reason to walk up.
+- `image::image_dimensions(path)` and `encre_css::Config::from_file(path)` take
+  bytes read through a `Root`.
+
+### What stays ambient
+
+fontdb's scans (`typst { fonts }` and `TYPST_FONT_PATHS`, site-owned), typst-kit's
+package download and unpack, `notify` watches, oxc_resolver's `node_modules`
+lookups, russh's key load (site-owned), and every subprocess. Each is listed in
+`fs::ambient` next to the token, with why.
+
+## Decisions
+
+1. **Typst reads are allow-listed.** Typst cannot tell a theme template's
+   `read()` from the site's own, so the list applies to every compile: the
+   `paths` directories (content, templates, assets, static), the theme, the
+   generated `.baudelaire/site` modules, entity sources, and the globs in a new
+   `paths { include }`. That list replaces `serve { include }`, which already
+   names "anything else a build reads" for the watcher, so one list both gates
+   reads and drives reloads, and forgetting an entry fails the build instead of
+   silently not reloading. `paths` is a site-owned section, so a theme cannot
+   widen it.
+2. **Asset markers resolve through the same allow-list and the theme mount**
+   (`Files::resolve`), so a hand-written marker reaches nothing a `read()`
+   could not. No nonce.
+3. **Symlinks inside a root are followed** while they stay beneath it, refused
+   when they leave (cap-std's default, same as Go's `os.Root`).
+4. **The project root stays unsealed**, as before: a link out of it is one the
+   site's author committed, and content discovery follows such links on
+   purpose. The allow-list is checked on the virtual path. Theme files are read
+   through the sealed theme root whether the theme is a package or a directory.
+5. **Escape detection is typed, not textual.** cap-std builds its escape error
+   with `io::Error::new`, so it carries no OS errno, while a real `EACCES` always
+   does: `PermissionDenied` with `raw_os_error() == None` is an escape. Checked
+   in one function, with a test that pins it against cap-std's behaviour.
+
+## Milestones
+
+1. **Own fs through `Root`.** `src/fs.rs` splits into `fs/` (`root`, `walk`,
+   `contained`, `ambient`); `fs::Root` and the escape error; `Walk` over `Dir`;
+   statics, prune, clean, serve routes, deploy reads, theme install/update/remove
+   through their roots; `under_real`, `Walk::inside`, `Prune::owns`,
+   `Route::within`, `clean::removable` deleted.
+2. **Typst reads.** `Files` loads through the roots and the read allow-list
+   (`paths { include }` replaces `serve { include }`, breaking); directory themes
+   sealed like package themes, `Sealed` and `Theme::part` deleted; `svg.rs`,
+   `externalize.rs`, `compile/image.rs` resolve through `Files::resolve` (fixes
+   the package-theme image bug); collection and taxonomy `template` keys parsed
+   as `Contained`.
+3. **Asset pipeline.** `Confine` narrows to the allow-list and reads through the
+   roots; grass's `read` confined; rolldown's `load` returns the source; the
+   tsconfig is always pinned; `image_dimensions` and encre-css take bytes.
+4. **No new ambient fs.** The remaining direct `std::fs` calls ported;
+   `clippy::disallowed_methods` on `std::fs::*` outside `fs/`, with a
+   negative-control test that the lint fires.
+
+Each milestone adds a negative-control e2e per hole it closes: a theme fixture
+that tries the escape and must fail.
