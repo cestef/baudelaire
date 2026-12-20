@@ -82,17 +82,24 @@ impl Allowed {
     /// [`admit`](Self::admit) for a path relative to the project root, for a
     /// reader that has no file id.
     pub(crate) fn permit(&self, path: &Path) -> FileResult<()> {
+        match self.admits(path) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(FileError::Other(Some(eco_format!(
+                "`/{}` is not a file this build may read: list it in `paths {{ include }}`",
+                Slashed(path)
+            )))),
+            Err(why) => Err(FileError::Other(Some(eco_format!("{why}")))),
+        }
+    }
+
+    /// Whether the project path `path` may be read; an error is a failure to
+    /// look for the author's links, never a refusal.
+    pub(crate) fn admits(&self, path: &Path) -> Result<bool> {
         if self.listed(path) || self.reaches(path) {
-            return Ok(());
+            return Ok(true);
         }
         self.rescan()?;
-        if self.reaches(path) {
-            return Ok(());
-        }
-        Err(FileError::Other(Some(eco_format!(
-            "`/{}` is not a file this build may read: list it in `paths {{ include }}`",
-            Slashed(path)
-        ))))
+        Ok(self.reaches(path))
     }
 
     fn listed(&self, path: &Path) -> bool {
@@ -105,11 +112,8 @@ impl Allowed {
     }
 
     /// Look again for links in the source trees, which an edit may have added.
-    fn rescan(&self) -> FileResult<()> {
-        let found = self
-            .links()
-            .map_err(|why| FileError::Other(Some(eco_format!("{why}"))))?;
-        *self.linked.write() = found;
+    fn rescan(&self) -> Result<()> {
+        *self.linked.write() = self.links()?;
         Ok(())
     }
 

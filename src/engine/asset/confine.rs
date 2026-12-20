@@ -110,44 +110,50 @@ impl Confine {
         Some(folded)
     }
 
-    pub(super) fn place(&self, path: &Path) -> Place<'_> {
+    /// Where `path` leads; an error is a failure to look for the author's links
+    /// in the project, never a refusal.
+    pub(super) fn place(&self, path: &Path) -> Result<Place<'_>> {
         let Some(path) = Self::lexical(path) else {
-            return Place::Outside;
+            return Ok(Place::Outside);
         };
         if let Some((anchor, rel)) = self
             .theme
             .as_ref()
             .and_then(|anchor| anchor.within(&path).map(|rel| (anchor, rel)))
         {
-            return Place::Open(&anchor.root, rel);
+            return Ok(Place::Open(&anchor.root, rel));
         }
-        match self.project.within(&path) {
-            Some(rel) if self.allowed.permit(&rel).is_ok() => Place::Open(&self.project.root, rel),
+        Ok(match self.project.within(&path) {
+            Some(rel) if self.allowed.admits(&rel)? => Place::Open(&self.project.root, rel),
             Some(rel) => Place::Unlisted(rel),
             None => Place::Outside,
-        }
+        })
     }
 
     /// Whether `path` is a file this build may read. A project file that exists
     /// but is not listed is noted in `refused`, so the compiler's own "not found"
     /// can say why.
+    ///
+    /// The compiler asks a yes-or-no question here, so a failure to look is
+    /// `false`; the same walk fails the build's own discovery of that tree.
     #[cfg(feature = "sass")]
     pub(super) fn is_file(&self, path: &Path, refused: &Refused) -> bool {
         match self.place(path) {
-            Place::Open(root, rel) => root.is_file(rel),
-            Place::Unlisted(rel) => {
+            Ok(Place::Open(root, rel)) => root.is_file(rel),
+            Ok(Place::Unlisted(rel)) => {
                 if self.project.root.exists(rel) {
                     refused.note(path);
                 }
                 false
             }
-            Place::Outside => false,
+            Ok(Place::Outside) | Err(_) => false,
         }
     }
 
+    /// [`is_file`](Self::is_file) for a directory, under the same contract.
     #[cfg(feature = "sass")]
     pub(super) fn is_dir(&self, path: &Path) -> bool {
-        matches!(self.place(path), Place::Open(root, rel) if root.is_dir(&rel))
+        matches!(self.place(path), Ok(Place::Open(root, rel)) if root.is_dir(&rel))
     }
 
     /// The real path of the file `path` names, when it is one this build may
@@ -155,7 +161,7 @@ impl Confine {
     /// sheet imports from beside its target, and two spellings are one module.
     #[cfg(feature = "sass")]
     pub(super) fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        match self.place(path) {
+        match self.place(path).map_err(io::Error::other)? {
             Place::Open(root, rel) => {
                 let target = root
                     .canonicalize(&rel)
@@ -168,7 +174,7 @@ impl Confine {
 
     /// The bytes of `path`, or the refusal, noted in `refused`.
     pub(super) fn read(&self, path: &Path, refused: &Refused) -> Result<Vec<u8>> {
-        match self.place(path) {
+        match self.place(path)? {
             Place::Open(root, rel) => Ok(root.read(rel)?),
             Place::Unlisted(rel) => {
                 refused.note(path);

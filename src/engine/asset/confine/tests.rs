@@ -48,7 +48,7 @@ fn a_dotdot_cannot_climb_out_of_the_project() {
     assert!(confine.read(&escape, &Refused::default()).is_err());
     assert!(matches!(
         confine.place(Path::new("/etc/hostname")),
-        Place::Outside
+        Ok(Place::Outside)
     ));
 }
 
