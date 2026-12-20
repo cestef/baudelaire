@@ -137,6 +137,15 @@ impl Theme {
         }
     }
 
+    /// The directory the theme's files are read from, as a file id spells a
+    /// project path: no leading slash.
+    pub fn vpath(&self) -> String {
+        match &self.import {
+            Import::Project(path) => path.trim_start_matches('/').to_owned(),
+            Import::Mounted => Self::mounted(),
+        }
+    }
+
     /// The mount point as Typst spells a path: project-rooted, `/`-joined, no
     /// leading slash.
     fn mounted() -> String {

@@ -147,6 +147,26 @@ fn err_unknown_key_in_parent_section() {
 }
 
 #[test]
+fn a_key_that_moved_names_where_it_went() {
+    let text = "serve {\n  include \"data/*.csv\"\n}\n";
+    assert_eq!(code(text), "baudelaire::config::moved");
+    let report = err(text);
+    assert!(report.contains("paths { include }"), "{report}");
+}
+
+#[test]
+fn paths_take_a_list_of_globs_a_build_may_read() {
+    let cfg = parse("paths {\n  include \"data/*.csv\" \"icons/**\"\n}\n");
+    assert_eq!(cfg.paths.include, ["data/*.csv", "icons/**"]);
+    assert!(cfg.paths.globs().is_ok());
+    let bad = parse("paths {\n  include \"[\"\n}\n");
+    assert!(
+        bad.paths.globs().is_err(),
+        "a bad glob is refused where it is used"
+    );
+}
+
+#[test]
 fn serve_overrides() {
     let cfg = parse(
         r#"

@@ -48,7 +48,7 @@ impl Watcher {
 }
 
 /// Decides which changed paths trigger a rebuild, and which roots to watch.
-/// `serve.exclude` wins over everything, then `serve.include` adds sources
+/// `serve.exclude` wins over everything, then `paths.include` adds sources
 /// beyond the defaults (content, templates, assets, and the config file).
 pub(super) struct Filter {
     root: PathBuf,
@@ -93,7 +93,7 @@ impl Filter {
         };
         Self::observe(&mut watches, config_dir, NonRecursive);
         let config_file = Self::absolute(&base, config_path);
-        let include = Self::compile(&config.serve.include)?;
+        let include = config.paths.globs()?;
         for glob in &include {
             let (prefix, _) = glob.clone().partition();
             if !prefix.as_os_str().is_empty() {
@@ -111,7 +111,7 @@ impl Filter {
                 Self::observe(&mut watches, dir.to_path_buf(), NonRecursive);
             }
         }
-        let exclude = Self::compile(&config.serve.exclude)?;
+        let exclude = Self::compile("exclude", &config.serve.exclude)?;
         let dist = Self::absolute(&base, &config.paths.dist);
         Ok(Self {
             root: base,
@@ -128,7 +128,7 @@ impl Filter {
     }
 
     /// Also watch `dirs`, the directories the last build read outside those
-    /// trees, and treat what they hold as relevant. Additive: `serve { include }`
+    /// trees, and treat what they hold as relevant. Additive: `paths { include }`
     /// still covers what no compile reads.
     pub(super) fn watching(mut self, dirs: &[PathBuf]) -> Self {
         for dir in dirs {
@@ -196,13 +196,13 @@ impl Filter {
     }
 
     /// Compile a list of patterns into owned globs.
-    fn compile(patterns: &[String]) -> Result<Vec<Glob<'static>>> {
+    fn compile(noun: &'static str, patterns: &[String]) -> Result<Vec<Glob<'static>>> {
         patterns
             .iter()
             .map(|pattern| {
                 Glob::new(pattern)
                     .map(Glob::into_owned)
-                    .map_err(|e| ContentError::bad_glob("serve", pattern, e).into())
+                    .map_err(|e| ContentError::bad_glob(noun, pattern, e).into())
             })
             .collect()
     }

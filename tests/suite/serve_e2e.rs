@@ -255,11 +255,11 @@ fn sse_stream_pushes_reload_on_change() {
 }
 
 #[test]
-fn a_data_file_a_page_read_is_watched_without_being_configured() {
+fn a_data_file_a_page_read_is_watched_through_the_list_that_admits_it() {
     let t = Site::new();
     t.write(
         "config.kdl",
-        "site \"S\"\npaths {\n  content \"content\"\n  dist \"public\"\n  templates \"templates\"\n}\ncontent {\n  collections {\n    _root { template \"page.typ\" }\n  }\n}\nserve { open #false; }",
+        "site \"S\"\npaths {\n  content \"content\"\n  dist \"public\"\n  templates \"templates\"\n  include \"data/*.yaml\"\n}\ncontent {\n  collections {\n    _root { template \"page.typ\" }\n  }\n}\nserve { open #false; }",
     );
     t.write("data/authors.yaml", "keeper: One person\n");
     t.write(

@@ -14,7 +14,7 @@ fn inline(fixture: &str, attrs: &str) -> String {
 
 /// The same site, left unbuilt so a test can assert on the failure.
 fn site(fixture: &str, attrs: &str) -> Site {
-    let site = Site::with("site \"T\"\n");
+    let site = Site::with("site \"T\"\npaths { include \"icons/**\" }\n");
     let body = std::fs::read_to_string(format!("tests/fixtures/svg/{fixture}"))
         .unwrap_or_else(|e| panic!("fixture {fixture}: {e}"));
     site.write(&format!("icons/{fixture}"), &body);
@@ -359,7 +359,7 @@ fn at_rules_are_confined_only_where_they_hold_selectors() {
 /// exactly as an inlined `<style>` already is, and every reference follows.
 #[test]
 fn two_icons_defining_one_id_do_not_collide() {
-    let site = Site::with("site \"T\"\n");
+    let site = Site::with("site \"T\"\npaths { include \"icons/**\" }\n");
     for fixture in ["gradient.svg", "gradient-2.svg"] {
         let body = std::fs::read_to_string(format!("tests/fixtures/svg/{fixture}"))
             .unwrap_or_else(|e| panic!("fixture {fixture}: {e}"));

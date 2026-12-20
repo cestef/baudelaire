@@ -35,6 +35,6 @@ there. JSX defaults to the automatic runtime, so `jsxImportSource` (or a plain
 
 #callout(kind: "note")[
   A pinned `tsconfig.json` is not a watched source. Add it to
-  `serve { include "tsconfig.json" }` for the dev server to rebuild when it
+  `paths { include "tsconfig.json" }` for the dev server to rebuild when it
   changes.
 ]

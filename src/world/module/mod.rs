@@ -23,6 +23,7 @@ mod builtin;
 pub use builtin::{Html, Toc};
 pub use package::{Mirrored, Package};
 
+use super::allowed::Allowed;
 use super::generated::Table;
 use crate::codegen::{Let, Value};
 use crate::config::dispatch::Keys;
@@ -373,6 +374,7 @@ pub(super) struct Files {
     modules: Modules,
     theme: Option<Mount>,
     sources: Sources,
+    allowed: Allowed,
     system: SystemFiles,
 }
 
@@ -380,6 +382,7 @@ impl Files {
     pub(super) fn new(
         cx: &ModuleCx,
         root: &Path,
+        allowed: Allowed,
         project: FsRoot,
         packages: SystemPackages,
         theme: Option<(String, PathBuf)>,
@@ -392,6 +395,7 @@ impl Files {
                 root: FsRoot::new(root),
             }),
             sources: Sources::new(sources, root),
+            allowed,
             system: SystemFiles::new(project, packages),
         }
     }
@@ -430,6 +434,12 @@ impl Files {
         self.system.resolve(id)
     }
 
+    /// Whether the build may read `id`, for a reader that resolves a path
+    /// itself and so bypasses [`FileLoader::load`].
+    pub(super) fn admit(&self, id: FileId) -> FileResult<()> {
+        self.allowed.admit(id)
+    }
+
     /// A content fingerprint over the generated modules, for the build cache.
     pub(super) fn fingerprint(&self) -> Hash {
         self.modules.fingerprint()
@@ -460,7 +470,10 @@ impl FileLoader for Files {
         }
         match id.root() {
             VirtualRoot::Package(_) => Sealed(&self.system.root(id)?).load(id.vpath()),
-            VirtualRoot::Project => self.system.load(id),
+            VirtualRoot::Project => {
+                self.allowed.admit(id)?;
+                self.system.load(id)
+            }
         }
     }
 }

@@ -20,7 +20,6 @@ serve {
   port 3000
   bind "127.0.0.1"
   open #false
-  include "data/**/*.json"
   exclude "assets/style.css"
 }
 ```
@@ -49,11 +48,6 @@ serve {
   [`#true`],
   [Watches the sources and rebuilds. Off, it serves what is already built.],
 
-  [`include`],
-  [str ..],
-  [--],
-  [Extra paths to watch, as globs, one word each.],
-
   [`exclude`],
   [str ..],
   [--],
@@ -78,26 +72,30 @@ serve {
 
 The content, template, asset and static trees are watched by default, plus
 `config.kdl` itself: editing it reloads the config live and rebuilds the watcher,
-so a change to `paths` or `include` takes effect without a restart. A `port` or
+so a change to `paths` takes effect without a restart. A `port` or
 `bind` change does need one, since the server is already bound.
 
 A build records every file it read, so anything a page or template *loaded* from
-outside those trees is watched too, without being configured:
+outside those trees is watched too:
 
 ```typ
 #let authors = yaml("/data/authors.yaml")
 ```
 
-Editing that file rebuilds the pages that read it. `include` is still what names
-what no compile reads: a `tsconfig.json`, a hook's input, a directory that only
-matters once a file appears in it.
+Editing that file rebuilds the pages that read it. A build may only read such a
+file when `paths { include }` lists it (see
+#link("../configure/overview.typ")[what a build may read]), and the same list
+names what no compile reads: a `tsconfig.json`, a hook's input, a directory that
+only matters once a file appears in it.
 
 Globs are #link("https://docs.rs/wax")[wax] patterns relative to the project
-root, and `exclude` wins over `include`.
+root, and `serve { exclude }` wins over `paths { include }`.
 
 ```kdl
-serve {
+paths {
   include "data/**/*.json"
+}
+serve {
   exclude "assets/style.css"
 }
 ```

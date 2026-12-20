@@ -18,7 +18,9 @@ fn message(site: &Site) -> String {
 /// A site whose single template is `body`, wrapped so each test writes only the
 /// markup it cares about.
 fn site(template: &str) -> Site {
-    let site = Site::with("site \"T\"\nurl \"https://example.com\"\nauthor \"cstef\"\n");
+    let site = Site::with(
+        "site \"T\"\nurl \"https://example.com\"\nauthor \"cstef\"\npaths { include \"icons/**\" }\n",
+    );
     site.write(
         "templates/page.typ",
         &format!("#let page(data, body) = {{\n{template}\n}}\n"),

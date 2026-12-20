@@ -166,6 +166,39 @@ The enclosing block is what gives a name its meaning. `paths { assets }` is the
 directory your stylesheets are read from; the top-level `assets` block is the
 pipeline that processes them.
 
+== What a build may read
+
+Typst opens project files on its own: `read()`, `yaml()`, `csv()`, `image()`,
+`#import`. A build lets it open the directories `paths` names (content,
+templates, assets, static), the generated `/.baudelaire/site/` modules, the theme,
+files `paths { sources }` and entity `sources` declare, and whatever matches a
+glob in `paths { include }`. Anything else is refused with the path and this key
+in the message:
+
+```kdl
+paths {
+  include "data/**/*.csv" "icons/**/*.svg"
+}
+```
+
+```typ
+#let rows = csv("/data/releases.csv")   // needs the `include` above
+```
+
+The list is one for the whole build because a theme template and your own page
+call the same functions, and typst cannot tell them apart. Without it, a theme
+you installed could `read("/.env")` and print the result into a page. A theme
+cannot widen the list: `paths` is a section only `config.kdl` may set.
+
+The dev server watches the same globs, so a listed file reloads the page that
+reads it, and a file you forgot to list fails the build instead of silently not
+reloading.
+
+#callout(kind: "note")[
+  This replaces `serve { include }`, which is now refused and names
+  `paths { include }`.
+]
+
 == A block's presence is the switch
 
 Writing a block turns its feature on. A block with nothing to configure can be

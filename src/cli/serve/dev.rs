@@ -150,7 +150,7 @@ impl<'a> Dev<'a> {
     }
 
     /// The watched roots, for the startup banner: the defaults, the config
-    /// file, plus any `serve.include` globs. Returned as separate items so the
+    /// file, plus any `paths.include` globs. Returned as separate items so the
     /// banner can wrap them to the terminal width.
     fn watched(&self) -> Vec<String> {
         let mut parts: Vec<String> = Filter::registered(&self.config, self.root)
@@ -158,7 +158,7 @@ impl<'a> Dev<'a> {
             .map(|dir| dir.display().to_string())
             .collect();
         parts.push(self.config_path.display().to_string());
-        parts.extend(self.config.serve.include.iter().cloned());
+        parts.extend(self.config.paths.include.iter().cloned());
         parts
     }
 

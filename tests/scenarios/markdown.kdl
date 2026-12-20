@@ -1281,6 +1281,7 @@ scenario "md renders a file beside the page" {
       paths {
         content "content"
         dist "public"
+        include "fragments/*.md"
       }
       """#
     "fragments/intro.md" #"""
@@ -1315,6 +1316,7 @@ scenario "editing a rendered fragment rebuilds only its page" {
       paths {
         content "content"
         dist "public"
+        include "fragments/*.md"
       }
       """#
     "fragments/intro.md" #"""

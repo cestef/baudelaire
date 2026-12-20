@@ -9,6 +9,10 @@ use crate::config::vocab::rule;
 use crate::error::ConfigError;
 
 #[derive(Debug, Clone, Hash, Table)]
+#[table(items {
+    const MOVED: &'static [(&'static str, &'static str)] =
+        &[("include", "paths { include }")];
+})]
 pub struct ServeConfig {
     /// The port the dev server listens on.
     #[key(port)]
@@ -26,15 +30,9 @@ pub struct ServeConfig {
     #[key(flag)]
     pub watch: bool,
 
-    /// Extra paths to watch, one word each.
-    ///
-    /// Beyond content, templates, and assets.
-    #[key(texts)]
-    pub include: Vec<String>,
-
     /// Paths to leave unwatched, one word each.
     ///
-    /// Checked first, so they override both the defaults and `include`.
+    /// Checked first, so they override both the defaults and `paths { include }`.
     #[key(texts)]
     pub exclude: Vec<String>,
 
@@ -67,7 +65,6 @@ impl Default for ServeConfig {
             bind: "127.0.0.1".into(),
             open: true,
             watch: true,
-            include: Vec::new(),
             exclude: Vec::new(),
             editor: Vec::new(),
         }

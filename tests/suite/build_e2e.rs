@@ -186,6 +186,7 @@ fn a_theme_set_under_class_highlighting_warns_that_it_is_ignored() {
             paths {
                 content "content"
                 dist "public"
+                include "*.tmTheme"
             }
         "#,
     );

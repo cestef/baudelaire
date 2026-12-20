@@ -70,6 +70,15 @@ pub struct Paths {
         },
     ))]
     pub sources: Vec<(String, PathBuf)>,
+
+    /// Globs of the other project files a build may read, one word each.
+    ///
+    /// A build reads the directories above, the theme and what `sources` names;
+    /// a `read()` or `image()` of anything else is refused, naming the path.
+    /// The same list is what the dev server watches, so a file that is listed
+    /// reloads the page that reads it.
+    #[key(texts)]
+    pub include: Vec<String>,
 }
 
 impl Paths {
@@ -90,6 +99,19 @@ impl Paths {
             ("assets", &self.assets),
             ("static", &self.r#static),
         ]
+    }
+
+    /// [`Paths::include`] compiled, so a bad pattern is refused where it is
+    /// first used and no reader writes the glob grammar twice.
+    pub fn globs(&self) -> crate::error::Result<Vec<wax::Glob<'static>>> {
+        self.include
+            .iter()
+            .map(|pattern| {
+                wax::Glob::new(pattern)
+                    .map(wax::Glob::into_owned)
+                    .map_err(|e| crate::error::ContentError::bad_glob("include", pattern, e).into())
+            })
+            .collect()
     }
 
     /// The first source directory `dist` would contain, if any.
@@ -150,6 +172,7 @@ impl Default for Paths {
             r#static: PathBuf::from("static"),
             templates: PathBuf::from("templates"),
             sources: Vec::new(),
+            include: Vec::new(),
         }
     }
 }

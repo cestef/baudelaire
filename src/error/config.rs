@@ -96,6 +96,18 @@ impl ConfigError {
         }
     }
 
+    /// A key that lives somewhere else now, named at the spelling that works.
+    pub fn moved(source: &str, key: &str, to: &str, span: SourceSpan) -> Self {
+        Self::at(
+            source,
+            ConfigErrorKind::Moved {
+                key: key.to_owned(),
+                to: to.to_owned(),
+            },
+            span,
+        )
+    }
+
     /// `help` is caller-built: the nearest match, plus the valid keys for the
     /// enclosing scope.
     pub fn unknown_key(source: &str, key: &str, help: String, span: SourceSpan) -> Self {
@@ -539,6 +551,13 @@ pub enum ConfigErrorKind {
         #[help]
         help: String,
     },
+
+    #[error("config key {} has moved", Code(.key))]
+    #[diagnostic(
+        code(baudelaire::config::moved),
+        help("write {} instead", Code(.to))
+    )]
+    Moved { key: String, to: String },
 
     #[error("unknown value {}", Code(.value))]
     #[diagnostic(code(baudelaire::config::unknown_value))]

@@ -457,7 +457,7 @@ fn discovery_cache_persisted_and_reused() {
 fn frontmatter_from_import_invalidated_on_dep_change() {
     // The cached frontmatter depends on the module it read its title from.
     let site = Site::with(
-        "site \"T\"\ncontent {\n  collections {\n    posts { template \"post.typ\" }\n  }\n}\n",
+        "site \"T\"\ncontent {\n  collections {\n    posts { template \"post.typ\" }\n  }\n}\npaths { include \"titles.typ\" }\n",
     );
     site.write(
         "templates/post.typ",

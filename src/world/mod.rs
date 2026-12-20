@@ -12,6 +12,7 @@ use typst::{
     text::{Font, FontBook},
     utils::LazyHash,
 };
+mod allowed;
 mod clock;
 mod context;
 mod fonts;
@@ -137,6 +138,7 @@ impl Project {
                     sources: &config.paths.sources,
                 },
                 &project_root,
+                allowed::Allowed::new(config, &project_root, theme)?,
                 FsRoot::new(project_root.clone()),
                 SystemPackages::from(Registry(config.typst.registry.as_deref())),
                 theme
@@ -342,14 +344,17 @@ impl Project {
     }
 
     /// The file a project path names as the compiler would open it: through the
-    /// theme mount and the declared sources, which `root.join` does not see.
+    /// theme mount and the declared sources, which `root.join` does not see,
+    /// and only if the build may read it.
     ///
     /// For a reader that resolves a path out of marker text after the compile.
     pub fn locate(&self, vpath: &str) -> FileResult<PathBuf> {
         let vpath = VirtualPath::new(vpath)
             .map_err(|why| FileError::Other(Some(typst::ecow::eco_format!("{why}"))))?;
         let id = FileId::new(RootedPath::new(VirtualRoot::Project, vpath));
-        self.files.read().loader().resolve(id)
+        let files = self.files.read();
+        files.loader().admit(id)?;
+        files.loader().resolve(id)
     }
 
     /// The files a tracked compilation read, excluding its own `main` source,

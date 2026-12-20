@@ -19,6 +19,13 @@ paths {
   sources {
     changelog "../CHANGELOG.md"
   }
+
+  // The icons `theme.typ` inlines with `svg()` live outside `assets/`, so they
+  // are never published as standalone files. A build may read only the
+  // directories above, the theme and what this list names, and the dev server
+  // watches the same list: a file read from anywhere else fails the build
+  // instead of silently not reloading.
+  include "icons/**/*.svg" "highlight/*.sublime-syntax" "generated/**/*.typ" "generated/*.csv" "data/*.csv"
 }
 
 // What is a page and how pages group. Collections and taxonomies read from
@@ -150,14 +157,6 @@ headers {
 // after the site build, which is an order nothing enforces.
 prune {
   keep "v*/**" "themes/**"
-}
-
-// The icons `theme.typ` inlines with `svg()` live outside `assets/`, so they are
-// never published as standalone files. The dev server watches content,
-// templates, assets and static; anything else a build reads has to say so here
-// or an edit to it will not reload.
-serve {
-  include "icons/**/*.svg" "generated/**/*.typ" "generated/*.csv" "data/*.csv"
 }
 
 // Build-time constants handed to client JavaScript through the

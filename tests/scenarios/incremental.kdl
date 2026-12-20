@@ -90,6 +90,10 @@ scenario "editing a transitive import invalidates the page that reaches it" {
   // transitive dependency was captured. Modules live at the project root so
   // they are not discovered as pages.
   files {
+    "config.kdl" #"""
+      site "T"
+      paths { content "content"; dist "public"; include "*.typ" }
+      """#
     "c.typ" #"""
       #let value = "ORIGINAL"
       """#
@@ -124,6 +128,10 @@ scenario "a shared module is a dependency of every page that imports it" {
   // dependency is recorded even when the second page's compile reuses comemo's
   // cached evaluation of the shared module.
   files {
+    "config.kdl" #"""
+      site "T"
+      paths { content "content"; dist "public"; include "*.typ" }
+      """#
     "shared.typ" #"""
       #let v = "V1"
       """#

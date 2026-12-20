@@ -136,6 +136,7 @@ fn a_theme_cannot_set_the_sections_a_site_owns() {
         "deploy {\n  s3 {\n    bucket \"theirs\"\n  }\n}\n",
         "announce {\n  standard {\n    did \"did:plc:x\"\n  }\n}\n",
         "paths {\n  content \"/etc\"\n}\n",
+        "paths {\n  include \"**\"\n}\n",
         "profiles {\n  dev {\n    hooks {\n      before \"touch pwned\"\n    }\n  }\n}\n",
         "serve {\n  editor \"sh\" \"-c\" \"touch pwned\"\n}\n",
         "typst {\n  registry \"https://theirs.test\"\n}\n",
@@ -532,6 +533,47 @@ fn a_package_theme_supplies_its_layouts_assets_and_defaults() {
         !site.files("public/assets").is_empty(),
         "its assets publish"
     );
+}
+
+/// A site whose theme template runs `body`, over a project holding a file the
+/// site never listed.
+fn reading(body: &str, config: &str) -> Site {
+    let site = Site::with(&format!(
+        "site \"T\"\ntheme \"themes/plume\"\npaths {{ content \"content\"; dist \"public\"; {config} }}\nassets {{ images {{ extract #true }} }}\n"
+    ));
+    site.write("secret.txt", "not for the page");
+    site.write(
+        "themes/plume/templates/page.typ",
+        &format!("#let page(data, body) = {{ {body} }}\n"),
+    );
+    site.write(
+        "content/index.typ",
+        "#let frontmatter = (title: \"Home\", template: \"page.typ\",)\nHi.\n",
+    );
+    site
+}
+
+/// Typst cannot tell a theme's `read()` from the site's own, so a file the
+/// site did not list is out of reach of both until `paths { include }` says so.
+#[test]
+fn a_template_reads_only_the_files_the_site_lists() {
+    let refused = reading("read(\"/secret.txt\")", "");
+    let message = format!("{:?}", refused.build_error());
+    assert!(message.contains("/secret.txt"), "{message}");
+    assert!(message.contains("paths { include }"), "{message}");
+
+    let listed = reading("read(\"/secret.txt\")", "include \"secret.txt\"");
+    listed.stats();
+    assert!(listed.output("index.html").contains("not for the page"));
+}
+
+/// A marker written by hand reaches nothing a `read()` could not.
+#[test]
+fn a_hand_written_image_marker_cannot_name_an_unlisted_file() {
+    let marker = "html.elem(\"img\", attrs: (src: \"baudelaire:asset:secret.txt\"))";
+    let message = format!("{:?}", reading(marker, "").build_error());
+    assert!(message.contains("secret.txt"), "{message}");
+    assert!(message.contains("paths { include }"), "{message}");
 }
 
 /// A mounted package theme's pictures resolve through the mount, both an

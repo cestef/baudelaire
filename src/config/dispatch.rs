@@ -359,6 +359,25 @@ pub(super) trait Section: Sized + 'static {
     /// This section's `(key, kind, doc, handler)` table.
     const RULES: Block<Self>;
 
+    /// Keys this section used to take, each with the spelling that replaced it.
+    ///
+    /// Refused with that spelling named, where an unknown key would only
+    /// suggest the nearest word in this scope.
+    const MOVED: &'static [(&'static str, &'static str)] = &[];
+
+    /// Refuse the first node that names a [`MOVED`](Section::MOVED) key.
+    fn unmoved(nodes: &[KdlNode], text: &str) -> Result<()> {
+        for node in nodes {
+            if let Some((key, to)) = Self::MOVED
+                .iter()
+                .find(|(key, _)| *key == node.name().value())
+            {
+                return Err(ConfigError::moved(text, key, to, NodeExt::span(node)).into());
+            }
+        }
+        Ok(())
+    }
+
     /// This section's keys, as the reference renders them.
     ///
     /// A `fn() -> Vec<Row>` and not a constant, so a parent naming a child
@@ -436,7 +455,10 @@ pub(super) trait Section: Sized + 'static {
             node.get(Self::LEADING).is_some() || node.children().is_none() || !Overlaying::active();
         let switch = flips && self.enable(node.boolean(text, Self::LEADING)?);
         match node.children() {
-            Some(block) => Self::RULES.apply(self, block.nodes(), text),
+            Some(block) => {
+                Self::unmoved(block.nodes(), text)?;
+                Self::RULES.apply(self, block.nodes(), text)
+            }
             None if switch => Ok(()),
             None => Err(ConfigError::missing_children(text, NodeExt::span(node)).into()),
         }
@@ -456,6 +478,7 @@ pub(super) trait Section: Sized + 'static {
         self.enable(true);
         match node.children() {
             Some(block) => {
+                Self::unmoved(block.nodes(), text)?;
                 if !node.entries().is_empty() {
                     Self::RULES.one(self, stands_for, node, text)?;
                 }
@@ -468,6 +491,7 @@ pub(super) trait Section: Sized + 'static {
     /// Apply a sequence of nodes onto `self`: the top-level document, or the
     /// single node of a profile overlaid on it.
     fn apply(&mut self, nodes: &[KdlNode], text: &str) -> Result<()> {
+        Self::unmoved(nodes, text)?;
         Self::RULES.apply(self, nodes, text)
     }
 

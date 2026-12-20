@@ -12,8 +12,8 @@ use crate::config::Config;
 use crate::error::ImageError;
 use crate::fs::Contained;
 use crate::graph::AssetName;
-use crate::world::Project;
 use crate::render::Candidate;
+use crate::world::Project;
 
 use super::{Cx, DocumentExt, ElementExt, Exempt, Transform};
 use crate::world::rules::MARKER;
