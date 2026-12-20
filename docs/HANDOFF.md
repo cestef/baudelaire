@@ -22,9 +22,9 @@ Issue #10, capability-based fs access. Design and decisions:
 
 1. M4: port the rest of `std::fs` (page and emitter writes into `dist`, `graph/`,
    memo, scratch), `disallowed_methods` lint with a negative control, and fix
-   every swallowed error the M1 inventory listed. Includes the marker reads
-   (`ImageRef`, svg, `compile/image.rs`, `digest_of`) that still open a located
-   path; see M3's residuals in the design doc.
+   every swallowed error the M1 inventory listed. The marker reads open a
+   verified, symlink-free path now (review fixes in the design doc); porting them
+   to a `Root` is part of M4.
 2. Page identity phase 1 (`docs/design/page-identity.md`): `Uid`, `id` field,
    `page.id` exposed, duplicate/malformed errors, `PageKey`, `new` stamps,
    `baudelaire id`. Phases 2 and 3 are designed, not scheduled.

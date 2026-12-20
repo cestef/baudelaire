@@ -219,17 +219,25 @@ lookups, russh's key load (site-owned), and every subprocess. Each is listed in
      existence probe would be ambient).
    - A pinned tsconfig's `extends` is followed by oxc_resolver, ambient, as are its
      `node_modules` and `package.json` lookups. Not refused: rolldown does not expose
-     the resolver's file system and `extends` is parsed inside it. The pinned path is
-     the site's (a theme can name one under the project through `theme.kdl`, a
-     `Reach`-confined key), and it is not itself checked against `Allowed`, since a
-     root `tsconfig.json` is the documented case.
-   - `tailwind { config }` is read through the project root without the allow-list,
-     for the same reason: a theme can name a project file there, and a parse error
-     quotes a line of it.
-   - Marker images (`ImageRef`, svg inlining, `compile/image.rs`) and
-     `Config::digest_of` still read the located path with `crate::fs`, ambient, so a
-     hand-written marker naming a theme file that is a link out of the theme is
-     followed. Milestone 4 moves them.
+     the resolver's file system and `extends` is parsed inside it.
+
+   Review fixes after M2 and M3 (each with a negative-control theme fixture):
+   - **A theme names only paths the site reads.** Every path a `theme.kdl` sets
+     (entity sources, `tailwind { scan, config }`, `tsconfig`: `Config::reached`)
+     that the site did not also set (`Config::themed`, known from the two passes
+     of `Config::load`) must be under what the site-owned keys admit, or the
+     build fails with `theme::unread`. Before, `content { entities { x { data
+     ".env" } } }` in a theme made `/.env` readable by every template, and
+     `tailwind { config ".env" }` quoted it in a parse error. Admitting a checked
+     path adds nothing, so `Allowed` cannot be widened by a theme.
+   - **A theme's own links admit nothing.** The on-miss rescan for author links
+     skips the theme's directory, so a directory theme under `assets/` cannot
+     ship `leak -> ../../../.env` and have `/.env` admitted.
+   - **A mounted theme file resolves to its real path.** `Files::resolve`
+     canonicalizes through the theme's `Root`, refusing an escape, so a marker
+     reader opening the path cannot follow a link out of the theme. The later
+     by-path reads of that symlink-free path leave only a concurrent swap, which
+     needs a process racing the build; a theme is files.
 4. **No new ambient fs.** The remaining direct `std::fs` calls ported;
    `clippy::disallowed_methods` on `std::fs::*` outside `fs/`, with a
    negative-control test that the lint fires.

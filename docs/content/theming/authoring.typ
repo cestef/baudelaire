@@ -57,7 +57,7 @@ Two of them run commands through the system shell: `hooks` around the build, and
 
 Two keys inside blocks a theme *is* allowed are refused for the same reason: a `headers { rules { } }` rule, and a `redirect` whose old path carries a `*`. Both let a fetched theme speak to a browser in the site's name. A header rule sends any header on any path, and `Refresh` alone forwards every page somewhere else; a wildcard redirect claims no output file, so the check that stops a theme's redirect burying a real page has nothing to compare it against.
 
-A path `theme.kdl` names, such as `assets { tailwind { scan } }` or `tsconfig`, is read from the project root and must stay under it: a leading `/` or a `..` is refused with `baudelaire::config::theme_reach`. A site that wants to reach further sets the key in its own `config.kdl`.
+A path `theme.kdl` names, such as `assets { tailwind { scan } }`, `tsconfig` or an entity source, is read from the project root and must be one the site already reads: under its `paths` directories, under the theme, or listed in its `paths { include }`. A leading `/` or a `..` is refused with `baudelaire::config::theme_reach`, anything else outside that list with `baudelaire::theme::unread`, so a theme cannot name `.env` as an entity roster and have it read. A site that wants a path read sets the key in its own `config.kdl`.
 
 A template reads only what the site lists: `read("/secrets.txt")` from a theme fails the build unless the site's own `paths { include }` names it, and the theme cannot set that key. See #link("../configure/overview.typ")[what a build may read].
 
